@@ -1,3 +1,4 @@
+from app.models.models import ChatSession
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends, Query, HTTPException, status
 from sqlalchemy.orm import Session

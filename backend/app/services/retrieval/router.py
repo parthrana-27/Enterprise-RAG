@@ -1,3 +1,4 @@
+from app.core.embeddings import logger
 import numpy as np
 from typing import List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, status
