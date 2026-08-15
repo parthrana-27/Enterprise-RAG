@@ -61,7 +61,7 @@ jobs:
 
           echo "Render API response code: $RESPONSE"
 
-          if [ "$RESPONSE" -eq 201 ]; then
+          if [ "$RESPONSE" -eq 202 ]; then
             echo "✅ Deploy triggered successfully on Render."
           else
             echo "❌ Failed to trigger deploy. HTTP status: $RESPONSE"
