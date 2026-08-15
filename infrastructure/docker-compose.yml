@@ -6,9 +6,9 @@ services:
     container_name: enterprise_rag_db
     restart: always
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: enterprise_rag
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-enterprise_rag}
     ports:
       - "5432:5432"
     volumes:
@@ -24,28 +24,39 @@ services:
       - redis_data:/data
 
   backend:
-    build:
-      context: ../backend
-      dockerfile: Dockerfile
+    image: ${DOCKERHUB_USERNAME}/enterprise-rag-backend:latest
     container_name: enterprise_rag_backend
     restart: always
     ports:
       - "8000:8000"
     environment:
       POSTGRES_HOST: db
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: enterprise_rag
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-enterprise_rag}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       EMBEDDING_MODEL_NAME: sentence-transformers/all-MiniLM-L6-v2
       EMBEDDING_DIMENSION: 384
-      SECRET_KEY: super-secret-enterprise-rag-key-2026
+      SECRET_KEY: ${SECRET_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     depends_on:
       - db
       - redis
     volumes:
       - uploads_data:/workspace/uploads
+
+  frontend:
+    image: ${DOCKERHUB_USERNAME}/enterprise-rag-frontend:latest
+    container_name: enterprise_rag_frontend
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://${VPS_HOST:-localhost}:8000
+    depends_on:
+      - backend
 
 volumes:
   postgres_data:
