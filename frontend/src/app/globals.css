@@ -1,8 +1,9 @@
 @import "tailwindcss";
+@custom-variant dark (&:is(.dark *));
 
 @layer base {
   :root {
-    --background: #fafafa;
+    --background: #f4f4f5; /* zinc-100 instead of fafafa */
     --foreground: #09090b;
     --card: #ffffff;
     --card-foreground: #09090b;
@@ -10,20 +11,20 @@
     --popover-foreground: #09090b;
     --primary: #2563eb;
     --primary-foreground: #ffffff;
-    --secondary: #f4f4f5;
+    --secondary: #e4e4e7; /* zinc-200 */
     --secondary-foreground: #18181b;
-    --muted: #f4f4f5;
-    --muted-foreground: #71717a;
-    --accent: #f4f4f5;
+    --muted: #e4e4e7; /* zinc-200 */
+    --muted-foreground: #52525b; /* zinc-600 */
+    --accent: #e4e4e7;
     --accent-foreground: #18181b;
     --destructive: #ef4444;
     --destructive-foreground: #fafafa;
-    --border: #e4e4e7;
-    --input: #e4e4e7;
+    --border: #d4d4d8; /* zinc-300 */
+    --input: #d4d4d8; /* zinc-300 */
     --ring: #2563eb;
-    --sidebar-bg: #f8fafc;
-    --sidebar-border: #e2e8f0;
-    --surface-hover: #f1f5f9;
+    --sidebar-bg: #f1f5f9; /* slate-100 instead of f8fafc */
+    --sidebar-border: #cbd5e1; /* slate-300 */
+    --surface-hover: #e2e8f0; /* slate-200 */
   }
 
   .dark {

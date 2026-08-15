@@ -32,12 +32,12 @@ export default function DashboardShell({ children }: DashboardShellProps) {
   useEffect(() => {
     // Theme initialization
     const savedTheme = localStorage.getItem("enterprise_rag_theme");
-    if (savedTheme === "light") {
-      setIsDarkMode(false);
-      document.documentElement.classList.remove("dark");
-    } else {
+    if (savedTheme === "dark") {
       setIsDarkMode(true);
       document.documentElement.classList.add("dark");
+    } else {
+      setIsDarkMode(false);
+      document.documentElement.classList.remove("dark");
     }
 
     // Auth initialization
@@ -165,15 +165,18 @@ export default function DashboardShell({ children }: DashboardShellProps) {
       <aside className="w-64 flex-shrink-0 flex flex-col border-r border-[var(--sidebar-border)] bg-[var(--sidebar-bg)] select-none">
         {/* Brand Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--sidebar-border)]">
-          <div className="flex items-center gap-3">
+          <button 
+            onClick={() => router.push("/")}
+            className="flex items-center gap-3 text-left hover:opacity-80 transition-opacity"
+          >
             <div className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-600 text-white font-bold shadow-sm">
               <Layers className="h-4.5 w-4.5" />
             </div>
             <div>
-              <h1 className="text-xs font-bold tracking-tight text-[var(--foreground)]">Enterprise RAG</h1>
-              <p className="text-[10px] text-[var(--muted-foreground)] font-medium">Knowledge Platform</p>
+              <h1 className="text-sm font-bold tracking-tight bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent dark:from-blue-400 dark:to-indigo-400">Enterprise RAG</h1>
+              <p className="text-xs text-[var(--muted-foreground)] font-medium">Knowledge Platform</p>
             </div>
-          </div>
+          </button>
           <span className="flex h-2 w-2 relative">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
             <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
@@ -182,14 +185,14 @@ export default function DashboardShell({ children }: DashboardShellProps) {
 
         {/* User Card */}
         {user && (
-          <div className="mx-3 my-3 p-3 rounded-lg border border-[var(--border)] bg-[var(--card)] shadow-xs">
+          <div className="mx-3 my-3 p-3 rounded-lg border border-[var(--border)] bg-gradient-to-br from-[var(--card)] to-blue-50/50 dark:to-blue-900/10 shadow-xs">
             <div className="flex items-center gap-2.5">
-              <div className="h-8 w-8 rounded bg-blue-600/10 dark:bg-blue-500/15 flex items-center justify-center text-xs font-semibold text-blue-600 dark:text-blue-400 border border-blue-600/20">
+              <div className="h-10 w-10 rounded bg-blue-600/10 dark:bg-blue-500/15 flex items-center justify-center text-sm font-semibold text-blue-600 dark:text-blue-400 border border-blue-600/20">
                 {user.username.substring(0, 2).toUpperCase()}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-xs font-semibold text-[var(--foreground)] truncate">{user.username}</p>
-                <p className="text-[10px] text-[var(--muted-foreground)] truncate">
+                <p className="text-sm font-semibold text-[var(--foreground)] truncate">{user.username}</p>
+                <p className="text-xs text-[var(--muted-foreground)] truncate">
                   {user.department ? `${user.department} Dept` : "Enterprise"}
                 </p>
               </div>
@@ -206,7 +209,7 @@ export default function DashboardShell({ children }: DashboardShellProps) {
 
         {/* Navigation */}
         <nav className="flex-1 px-3 space-y-1 py-1 overflow-y-auto">
-          <div className="px-2 pb-1.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-[var(--muted-foreground)]">
+          <div className="px-2 pb-1.5 pt-1 text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground)]">
             Workspace
           </div>
           {navItems.map((item) => {
@@ -221,9 +224,9 @@ export default function DashboardShell({ children }: DashboardShellProps) {
               <button
                 key={item.name}
                 onClick={() => router.push(item.path)}
-                className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-xs font-medium transition-colors text-left ${
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-colors text-left ${
                   active
-                    ? "bg-blue-600/10 text-blue-600 dark:text-blue-400 font-semibold border-l-2 border-blue-600"
+                    ? "bg-gradient-to-r from-blue-600/10 to-transparent text-blue-600 dark:text-blue-400 font-semibold border-l-2 border-blue-600"
                     : "text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--surface-hover)] border-l-2 border-transparent"
                 }`}
               >
@@ -241,13 +244,13 @@ export default function DashboardShell({ children }: DashboardShellProps) {
           {/* Theme Toggle Button */}
           <button
             onClick={toggleTheme}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--foreground)] transition-colors"
+            className="w-full flex items-center justify-between px-3 py-2.5 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--surface-hover)] text-sm font-medium text-[var(--foreground)] transition-colors"
           >
             <span className="flex items-center gap-2">
-              {isDarkMode ? <Moon className="h-3.5 w-3.5 text-blue-400" /> : <Sun className="h-3.5 w-3.5 text-amber-500" />}
+              {isDarkMode ? <Moon className="h-4 w-4 text-blue-400" /> : <Sun className="h-4 w-4 text-amber-500" />}
               <span>{isDarkMode ? "Dark Mode" : "Light Mode"}</span>
             </span>
-            <span className="text-[10px] text-[var(--muted-foreground)] uppercase font-mono font-bold">
+            <span className="text-xs text-[var(--muted-foreground)] uppercase font-mono font-bold">
               {isDarkMode ? "DARK" : "LIGHT"}
             </span>
           </button>
@@ -255,9 +258,9 @@ export default function DashboardShell({ children }: DashboardShellProps) {
           {/* Logout Button */}
           <button
             onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-md border border-[var(--border)] hover:border-red-500/30 hover:bg-red-500/5 text-xs font-medium text-[var(--muted-foreground)] hover:text-red-500 transition-colors"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-md border border-[var(--border)] hover:border-red-500/30 hover:bg-red-500/5 text-sm font-medium text-[var(--muted-foreground)] hover:text-red-500 transition-colors"
           >
-            <LogOut className="h-3.5 w-3.5" />
+            <LogOut className="h-4 w-4" />
             <span>Sign Out</span>
           </button>
         </div>
@@ -267,7 +270,7 @@ export default function DashboardShell({ children }: DashboardShellProps) {
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[var(--background)]">
         {/* Top Header Bar */}
         <header className="h-12 border-b border-[var(--border)] bg-[var(--card)] px-6 flex items-center justify-between flex-shrink-0">
-          <div className="flex items-center gap-2 text-xs font-medium text-[var(--muted-foreground)]">
+          <div className="flex items-center gap-2 text-sm font-medium text-[var(--muted-foreground)]">
             <span>Enterprise Workspace</span>
             <span>/</span>
             <span className="text-[var(--foreground)] font-semibold capitalize">
