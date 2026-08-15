@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { Toaster } from "sonner";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -14,7 +15,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Enterprise Knowledge Assistant",
-  description: "Production-Ready Multi-Agent RAG Platform",
+  description: "Production-grade Multi-Agent Retrieval Augmented Generation Platform",
 };
 
 export default function RootLayout({
@@ -25,10 +26,18 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased dark`}
       suppressHydrationWarning
     >
-      <body className="min-h-full flex flex-col" suppressHydrationWarning>{children}</body>
+      <body className="min-h-full flex flex-col bg-[var(--background)] text-[var(--foreground)]" suppressHydrationWarning>
+        {children}
+        <Toaster
+          position="top-right"
+          toastOptions={{
+            className: "bg-[var(--card)] text-[var(--card-foreground)] border border-[var(--border)] shadow-md text-xs font-sans",
+          }}
+        />
+      </body>
     </html>
   );
 }

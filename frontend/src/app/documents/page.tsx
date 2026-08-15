@@ -1,7 +1,27 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import DashboardShell from "@/components/DashboardShell";
+import {
+  UploadCloud,
+  FileText,
+  Trash2,
+  Lock,
+  CheckCircle,
+  Clock,
+  AlertCircle,
+  RefreshCw,
+  Search,
+  Filter,
+  Shield,
+  Building,
+  FileSpreadsheet,
+  FileCheck2,
+  FileCode,
+  Layers,
+  Sparkles,
+} from "lucide-react";
+import { toast } from "sonner";
 
 interface DocumentItem {
   id: number;
@@ -17,17 +37,21 @@ interface DocumentItem {
 
 export default function DocumentsPage() {
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
-  const [userRole, setUserRole] = useState("");
-  
-  // Upload inputs
+  const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
+
+  const [userRole, setUserRole] = useState("Employee");
+  const [userDept, setUserDept] = useState("");
+
+  // Upload state
   const [file, setFile] = useState<File | null>(null);
   const [securityLevel, setSecurityLevel] = useState("Employee");
   const [department, setDepartment] = useState("");
-  
   const [isUploading, setIsUploading] = useState(false);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [isDragging, setIsDragging] = useState(false);
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
   const getHeaders = () => {
@@ -48,6 +72,8 @@ export default function DocumentsPage() {
       }
     } catch (e) {
       console.error("Failed to load documents catalog", e);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -57,33 +83,54 @@ export default function DocumentsPage() {
     if (storedUser) {
       try {
         const u = JSON.parse(storedUser);
-        setUserRole(u.role);
-        setDepartment(u.department || "");
+        setUserRole(u.role || "Employee");
+        setUserDept(u.department || "");
+        if (u.department) setDepartment(u.department);
       } catch (e) {}
     }
-    
-    // Poll documents list every 5 seconds to track background ingestion progress
-    const interval = setInterval(fetchDocuments, 5000);
+
+    // Live background polling for ingestion status updates
+    const interval = setInterval(fetchDocuments, 4000);
     return () => clearInterval(interval);
   }, []);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setFile(e.target.files[0]);
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      const dropped = e.dataTransfer.files[0];
+      setFile(dropped);
+      toast.info(`Selected "${dropped.name}"`);
     }
   };
 
-  const handleUpload = async (e: React.FormEvent) => {
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files[0]) {
+      const selected = e.target.files[0];
+      setFile(selected);
+      toast.info(`Selected "${selected.name}"`);
+    }
+  };
+
+  const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError("");
-    setSuccess("");
-    
     if (!file) {
-      setError("Please select a file to upload.");
+      toast.error("Please drag or select a document first.");
       return;
     }
 
     setIsUploading(true);
+    const toastId = toast.loading(`Uploading "${file.name}"...`);
 
     const formData = new FormData();
     formData.append("file", file);
@@ -104,29 +151,26 @@ export default function DocumentsPage() {
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.detail || "Upload failed.");
+        throw new Error(data.detail || "Ingestion request failed.");
       }
 
-      setSuccess(`File "${file.name}" accepted! Chunking and indexing in the background...`);
+      toast.success(`"${file.name}" queued for background vector indexing.`, { id: toastId });
       setFile(null);
-      
-      // Reset input element
-      const fileInput = document.getElementById("file-upload") as HTMLInputElement;
-      if (fileInput) fileInput.value = "";
-      
+      if (fileInputRef.current) fileInputRef.current.value = "";
       fetchDocuments();
-    } catch (e: any) {
-      setError(e.message || "An unexpected error occurred during upload.");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to upload document", { id: toastId });
     } finally {
       setIsUploading(false);
     }
   };
 
-  const handleDelete = async (docId: number) => {
-    if (!confirm("Are you sure you want to delete this document? This deletes all associated search chunks and vectors.")) {
+  const handleDelete = async (docId: number, filename: string) => {
+    if (!confirm(`Are you sure you want to permanently delete "${filename}"? All associated vectors and chunk indices will be removed.`)) {
       return;
     }
 
+    const toastId = toast.loading(`Removing "${filename}"...`);
     try {
       const token = localStorage.getItem("enterprise_rag_token");
       const response = await fetch(`${API_URL}/documents/delete/${docId}`, {
@@ -137,209 +181,346 @@ export default function DocumentsPage() {
       });
 
       if (response.ok) {
-        setSuccess("Document deleted successfully.");
+        toast.success(`"${filename}" deleted successfully`, { id: toastId });
         fetchDocuments();
       } else {
         const data = await response.json();
-        throw new Error(data.detail || "Deletion failed.");
+        throw new Error(data.detail || "Deletion failed");
       }
-    } catch (e: any) {
-      setError(e.message || "Could not delete document.");
+    } catch (err: any) {
+      toast.error(err.message || "Could not delete document", { id: toastId });
     }
   };
 
-  // Render Status badges
-  const renderStatus = (status: string, errMsg: string | null) => {
-    if (status === "completed") {
-      return (
-        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-          ● Ready
-        </span>
-      );
-    } else if (status === "failed") {
-      return (
-        <span
-          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-500/10 border border-red-500/20 text-[10px] font-bold uppercase tracking-wider text-red-400 cursor-help"
-          title={errMsg || "Processing error"}
-        >
-          ● Failed
-        </span>
-      );
-    } else {
-      return (
-        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-[10px] font-bold uppercase tracking-wider text-indigo-400 animate-pulse">
-          ● Processing
-        </span>
-      );
-    }
+  const getFileIcon = (fileType: string) => {
+    const ext = fileType.toLowerCase();
+    if (ext.includes("pdf")) return <FileText className="h-4 w-4 text-red-500" />;
+    if (ext.includes("sheet") || ext.includes("xls") || ext.includes("csv"))
+      return <FileSpreadsheet className="h-4 w-4 text-emerald-500" />;
+    if (ext.includes("doc")) return <FileCheck2 className="h-4 w-4 text-blue-500" />;
+    return <FileCode className="h-4 w-4 text-amber-500" />;
   };
 
-  const securityColors: Record<string, string> = {
-    Admin: "text-red-400 bg-red-500/10 border-red-500/20",
-    Manager: "text-amber-400 bg-amber-500/10 border-amber-500/20",
-    Employee: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
+  const roleHierarchy: Record<string, number> = {
+    Admin: 3,
+    Manager: 2,
+    Employee: 1,
   };
+
+  const formatTimeAgo = (dateStr: string) => {
+    if (!dateStr) return "N/A";
+    const date = new Date(dateStr);
+    const now = new Date();
+    const diffSec = Math.floor((now.getTime() - date.getTime()) / 1000);
+    if (diffSec < 60) return "Just now";
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    return `${Math.floor(diffSec / 86400)}d ago`;
+  };
+
+  const filteredDocs = documents.filter((doc) => {
+    const matchesSearch = doc.filename.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (doc.department && doc.department.toLowerCase().includes(searchQuery.toLowerCase()));
+    const matchesRole = roleFilter === "all" || doc.security_level === roleFilter;
+    return matchesSearch && matchesRole;
+  });
 
   return (
     <DashboardShell>
-      <div className="flex-1 flex flex-col overflow-y-auto p-6 space-y-6">
-        {/* Page title */}
-        <div>
-          <h2 className="text-xl font-bold text-zinc-100">Knowledge Ingestion Console</h2>
-          <p className="text-xs text-zinc-400 mt-1">Upload and manage internal documents securely. Files are indexed, chunked, and vectorized in real-time.</p>
+      <div className="flex-1 flex flex-col overflow-y-auto p-6 space-y-6 bg-[var(--background)]">
+        {/* Page Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-bold text-[var(--foreground)] tracking-tight">
+              Knowledge Ingestion & Document Library
+            </h2>
+            <p className="text-xs text-[var(--muted-foreground)] mt-0.5">
+              Secure document management system with real-time vectorization, chunking, and RBAC governance.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={fetchDocuments}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--foreground)] transition-colors shadow-xs"
+            >
+              <RefreshCw className="h-3 w-3 text-blue-600 dark:text-blue-400" />
+              <span>Refresh Catalog</span>
+            </button>
+          </div>
         </div>
 
-        {error && (
-          <div className="rounded-lg bg-red-500/15 border border-red-500/20 p-3 text-xs text-red-400 font-medium">
-            {error}
-          </div>
-        )}
-
-        {success && (
-          <div className="rounded-lg bg-emerald-500/15 border border-emerald-500/20 p-3 text-xs text-emerald-400 font-medium">
-            {success}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Upload card (only available for Manager and Admin) */}
-          <div className="lg:col-span-1">
-            {userRole === "Employee" ? (
-              <div className="p-6 rounded-2xl border border-zinc-800 bg-zinc-900/10 text-center space-y-3">
-                <svg className="h-10 w-10 text-zinc-600 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                </svg>
-                <h3 className="text-sm font-bold text-zinc-300">Upload Restricted</h3>
-                <p className="text-xs text-zinc-500 leading-relaxed">
-                  Your current security clearance (Employee) only permits searching and chatting with existing public files. Contact an Admin for upload privileges.
-                </p>
+        {/* Drag-and-Drop Ingestion Zone (For Managers & Admins) */}
+        {(userRole === "Admin" || userRole === "Manager") ? (
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-xs">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--border)] mb-4">
+              <div className="flex items-center gap-2">
+                <UploadCloud className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                <h3 className="text-xs font-bold text-[var(--foreground)]">Ingest New Document</h3>
               </div>
-            ) : (
-              <div className="p-6 rounded-2xl border border-zinc-800 bg-zinc-900/30 backdrop-blur-md space-y-4">
-                <h3 className="text-sm font-bold text-zinc-200 uppercase tracking-wider">Upload New Document</h3>
-                
-                <form onSubmit={handleUpload} className="space-y-4">
-                  {/* File selector box */}
-                  <div className="border-2 border-dashed border-zinc-800 hover:border-indigo-500/50 rounded-xl p-4 text-center cursor-pointer transition-all relative">
-                    <input
-                      id="file-upload"
-                      type="file"
-                      onChange={handleFileChange}
-                      accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.md,.txt"
-                      className="absolute inset-0 opacity-0 cursor-pointer"
-                    />
-                    <svg className="h-8 w-8 text-zinc-500 mx-auto mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                    </svg>
-                    <p className="text-xs font-semibold text-zinc-300">
-                      {file ? file.name : "Select or drag file"}
-                    </p>
-                    <p className="text-[9px] text-zinc-500 mt-1">PDF, Word, PPT, Excel, Markdown (Max 10MB)</p>
-                  </div>
+              <span className="text-[10px] text-[var(--muted-foreground)] font-mono">
+                Supported: PDF, DOCX, PPTX, XLSX, TXT (Max 50MB)
+              </span>
+            </div>
 
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">Security Level</label>
-                    <select
-                      value={securityLevel}
-                      onChange={(e) => setSecurityLevel(e.target.value)}
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500 transition-all"
-                    >
-                      <option value="Employee">Employee (Public/General)</option>
-                      <option value="Manager">Manager (Restricted to Managers)</option>
-                      <option value="Admin">Admin (Highly Confidential)</option>
-                    </select>
-                  </div>
+            <form onSubmit={handleUploadSubmit} className="space-y-4">
+              <div
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                onClick={() => fileInputRef.current?.click()}
+                className={`border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-colors ${
+                  isDragging
+                    ? "border-blue-600 bg-blue-600/5"
+                    : "border-[var(--border)] hover:border-blue-500/50 bg-[var(--background)]"
+                }`}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  onChange={handleFileSelect}
+                  accept=".pdf,.docx,.doc,.pptx,.xlsx,.xls,.txt,.csv"
+                  className="hidden"
+                />
 
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">Department Filter</label>
-                    <input
-                      type="text"
-                      value={department}
-                      onChange={(e) => setDepartment(e.target.value)}
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500 transition-all"
-                      placeholder="e.g. HR, Engineering (Leave empty for General)"
-                    />
+                <div className="flex flex-col items-center justify-center space-y-2">
+                  <div className="h-9 w-9 rounded-full bg-[var(--muted)] flex items-center justify-center text-blue-600">
+                    <UploadCloud className="h-4.5 w-4.5" />
                   </div>
+                  {file ? (
+                    <div>
+                      <p className="text-xs font-bold text-blue-600 dark:text-blue-400">{file.name}</p>
+                      <p className="text-[10px] text-[var(--muted-foreground)] tabular-nums font-mono mt-0.5">
+                        {(file.size / (1024 * 1024)).toFixed(2)} MB • Ready to ingest
+                      </p>
+                    </div>
+                  ) : (
+                    <div>
+                      <p className="text-xs font-medium text-[var(--foreground)]">
+                        Drag and drop your document here, or <span className="text-blue-600 dark:text-blue-400 font-semibold underline">browse files</span>
+                      </p>
+                      <p className="text-[10px] text-[var(--muted-foreground)] mt-0.5">
+                        Documents will be recursively parsed, chunked, and stored in pgvector.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
 
+              {/* Ingestion Parameters */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-[var(--muted-foreground)] mb-1">
+                    Security Clearance
+                  </label>
+                  <select
+                    value={securityLevel}
+                    onChange={(e) => setSecurityLevel(e.target.value)}
+                    className="w-full rounded-md border border-[var(--input)] bg-[var(--background)] px-2.5 py-1.5 text-xs text-[var(--foreground)] focus:border-blue-600 focus:outline-none"
+                  >
+                    <option value="Employee">Employee (General Clearance)</option>
+                    <option value="Manager">Manager (Departmental Clearance)</option>
+                    <option value="Admin">Admin (Confidential Clearance)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-[var(--muted-foreground)] mb-1">
+                    Department Tag
+                  </label>
+                  <input
+                    type="text"
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    placeholder="e.g. HR, Engineering, Finance"
+                    className="w-full rounded-md border border-[var(--input)] bg-[var(--background)] px-2.5 py-1.5 text-xs text-[var(--foreground)] placeholder-[var(--muted-foreground)] focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex items-end">
                   <button
                     type="submit"
                     disabled={isUploading || !file}
-                    className="w-full rounded-lg bg-indigo-600 hover:bg-indigo-500 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-600/10 transition-all disabled:opacity-50 disabled:pointer-events-none"
+                    className="w-full flex items-center justify-center gap-1.5 px-4 py-2 rounded-md bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white shadow-xs transition-colors disabled:opacity-50 disabled:pointer-events-none"
                   >
-                    {isUploading ? "Uploading & Processing..." : "Upload Document"}
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{isUploading ? "Chunking & Vectorizing..." : "Start Ingestion"}</span>
                   </button>
-                </form>
+                </div>
               </div>
-            )}
+            </form>
+          </div>
+        ) : (
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-3.5 flex items-center gap-3 text-xs text-[var(--muted-foreground)] shadow-xs">
+            <Lock className="h-4 w-4 text-amber-500 flex-shrink-0" />
+            <span>
+              You are signed in as an <strong>Employee</strong>. Document ingestion is restricted to Managers and Administrators. You have search clearance across all Employee-tier documents.
+            </span>
+          </div>
+        )}
+
+        {/* DMS Catalog Data Table */}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-xs overflow-hidden">
+          {/* Table Toolbar */}
+          <div className="p-4 border-b border-[var(--border)] flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="relative w-full sm:w-72">
+              <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--muted-foreground)]" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter documents by name or department..."
+                className="w-full rounded-md border border-[var(--input)] bg-[var(--background)] pl-8 pr-3 py-1.5 text-xs text-[var(--foreground)] placeholder-[var(--muted-foreground)] focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+              <Filter className="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
+              <select
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value)}
+                className="rounded-md border border-[var(--input)] bg-[var(--background)] px-2.5 py-1.5 text-xs text-[var(--foreground)] focus:border-blue-600 focus:outline-none"
+              >
+                <option value="all">All Clearance Levels</option>
+                <option value="Employee">Employee Level</option>
+                <option value="Manager">Manager Level</option>
+                <option value="Admin">Admin Level</option>
+              </select>
+            </div>
           </div>
 
-          {/* Catalog grid */}
-          <div className="lg:col-span-2">
-            <div className="p-6 rounded-2xl border border-zinc-800 bg-zinc-900/30 backdrop-blur-md flex flex-col h-full min-h-[400px]">
-              <h3 className="text-sm font-bold text-zinc-200 uppercase tracking-wider mb-4">Ingested Document Catalog</h3>
-              
-              <div className="flex-1 overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-zinc-800 text-[10px] uppercase font-bold text-zinc-500">
-                      <th className="pb-3 pr-2">File Name</th>
-                      <th className="pb-3 px-2 text-center">Version</th>
-                      <th className="pb-3 px-2 text-center">Clearance</th>
-                      <th className="pb-3 px-2 text-center">Department</th>
-                      <th className="pb-3 px-2 text-center">Status</th>
-                      {userRole === "Admin" && <th className="pb-3 pl-2 text-right">Actions</th>}
+          {/* Dense Table */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border)] bg-[var(--muted)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted-foreground)]">
+                  <th className="py-2.5 px-4">Document</th>
+                  <th className="py-2.5 px-3">Format</th>
+                  <th className="py-2.5 px-3">Clearance</th>
+                  <th className="py-2.5 px-3">Department</th>
+                  <th className="py-2.5 px-3">Status</th>
+                  <th className="py-2.5 px-3">Uploaded</th>
+                  <th className="py-2.5 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]">
+                {loading ? (
+                  /* Skeleton Table Rows */
+                  [...Array(4)].map((_, i) => (
+                    <tr key={i} className="animate-pulse">
+                      <td className="py-3 px-4"><div className="h-4 w-36 bg-[var(--muted)] rounded" /></td>
+                      <td className="py-3 px-3"><div className="h-4 w-12 bg-[var(--muted)] rounded" /></td>
+                      <td className="py-3 px-3"><div className="h-4 w-16 bg-[var(--muted)] rounded" /></td>
+                      <td className="py-3 px-3"><div className="h-4 w-16 bg-[var(--muted)] rounded" /></td>
+                      <td className="py-3 px-3"><div className="h-4 w-16 bg-[var(--muted)] rounded" /></td>
+                      <td className="py-3 px-3"><div className="h-4 w-16 bg-[var(--muted)] rounded" /></td>
+                      <td className="py-3 px-4 text-right"><div className="h-4 w-8 bg-[var(--muted)] rounded ml-auto" /></td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-900/60">
-                    {documents.length === 0 ? (
-                      <tr>
-                        <td colSpan={userRole === "Admin" ? 6 : 5} className="py-8 text-center text-zinc-500 italic">
-                          No documents uploaded or matching your access level.
+                  ))
+                ) : filteredDocs.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-xs text-[var(--muted-foreground)]">
+                      No documents found matching criteria.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredDocs.map((doc) => {
+                    const userPrivilege = roleHierarchy[userRole] || 1;
+                    const docRequiredPrivilege = roleHierarchy[doc.security_level] || 1;
+                    const isRestricted = userPrivilege < docRequiredPrivilege;
+
+                    return (
+                      <tr
+                        key={doc.id}
+                        className="hover:bg-[var(--surface-hover)] transition-colors group"
+                      >
+                        {/* Filename & RBAC icon */}
+                        <td className="py-3 px-4 font-medium text-[var(--foreground)]">
+                          <div className="flex items-center gap-2">
+                            {getFileIcon(doc.file_type || doc.filename)}
+                            <span className="truncate max-w-[220px]" title={doc.filename}>
+                              {doc.filename}
+                            </span>
+                            {isRestricted && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                                <Lock className="h-2.5 w-2.5" />
+                                Restricted
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Format */}
+                        <td className="py-3 px-3 font-mono text-[11px] text-[var(--muted-foreground)] uppercase">
+                          {doc.file_type ? doc.file_type.split("/").pop() : "DOC"}
+                        </td>
+
+                        {/* Security Level */}
+                        <td className="py-3 px-3">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                              doc.security_level === "Admin"
+                                ? "bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20"
+                                : doc.security_level === "Manager"
+                                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
+                                : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                            }`}
+                          >
+                            {doc.security_level}
+                          </span>
+                        </td>
+
+                        {/* Department */}
+                        <td className="py-3 px-3 text-[var(--muted-foreground)]">
+                          {doc.department || "Enterprise"}
+                        </td>
+
+                        {/* Status badge with pulsing processing indicator */}
+                        <td className="py-3 px-3">
+                          {doc.status === "completed" ? (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                              <CheckCircle className="h-3 w-3" />
+                              Ready
+                            </span>
+                          ) : doc.status === "failed" ? (
+                            <span
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-semibold bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20 cursor-help"
+                              title={doc.error_message || "Ingestion parsing error"}
+                            >
+                              <AlertCircle className="h-3 w-3" />
+                              Failed
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 animate-pulse">
+                              <RefreshCw className="h-3 w-3 animate-spin" />
+                              Indexing...
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Uploaded date tabular */}
+                        <td className="py-3 px-3 font-mono text-[11px] text-[var(--muted-foreground)] tabular-nums">
+                          {formatTimeAgo(doc.upload_date)}
+                        </td>
+
+                        {/* Action buttons */}
+                        <td className="py-3 px-4 text-right">
+                          {(userRole === "Admin" || userRole === "Manager") && (
+                            <button
+                              onClick={() => handleDelete(doc.id, doc.filename)}
+                              title="Delete document and search chunks"
+                              className="p-1 rounded text-[var(--muted-foreground)] hover:text-red-500 hover:bg-red-500/10 transition-colors"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </td>
                       </tr>
-                    ) : (
-                      documents.map((doc) => (
-                        <tr key={doc.id} className="hover:bg-zinc-800/10 transition-colors">
-                          <td className="py-3.5 pr-2 font-medium text-zinc-200">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[11px] truncate max-w-[180px] font-semibold" title={doc.filename}>{doc.filename}</span>
-                              <span className="text-[9px] px-1.5 py-0.2 bg-zinc-800 rounded font-mono text-zinc-400">.{doc.file_type}</span>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-2 text-center font-semibold text-zinc-400">
-                            v{doc.version}
-                          </td>
-                          <td className="py-3.5 px-2 text-center">
-                            <span className={`px-2 py-0.5 rounded text-[9px] font-bold border uppercase tracking-wider ${securityColors[doc.security_level] || securityColors.Employee}`}>
-                              {doc.security_level}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-2 text-center text-zinc-400">
-                            {doc.department || "General"}
-                          </td>
-                          <td className="py-3.5 px-2 text-center">
-                            {renderStatus(doc.status, doc.error_message)}
-                          </td>
-                          {userRole === "Admin" && (
-                            <td className="py-3.5 pl-2 text-right">
-                              <button
-                                onClick={() => handleDelete(doc.id)}
-                                className="p-1.5 rounded hover:bg-red-500/10 text-zinc-500 hover:text-red-400 transition-all"
-                                title="Delete document"
-                              >
-                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                </svg>
-                              </button>
-                            </td>
-                          )}
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       </div>

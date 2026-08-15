@@ -2,6 +2,23 @@
 
 import React, { useState, useEffect } from "react";
 import DashboardShell from "@/components/DashboardShell";
+import {
+  ShieldCheck,
+  Activity,
+  Users,
+  FileText,
+  Clock,
+  Search,
+  Database,
+  Terminal,
+  RefreshCw,
+  TrendingUp,
+  AlertTriangle,
+  Zap,
+  BarChart3,
+  Filter,
+} from "lucide-react";
+import { toast } from "sonner";
 
 interface AuditLogItem {
   id: number;
@@ -50,15 +67,14 @@ export default function AdminPage() {
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [frequentQueries, setFrequentQueries] = useState<FrequentQueryItem[]>([]);
   const [userActivity, setUserActivity] = useState<UserActivityItem[]>([]);
-  
-  // Evaluation data
+
+  // Telemetry Evaluation stats
   const [evalSummary, setEvalSummary] = useState<EvalStats | null>(null);
   const [evalHistory, setEvalHistory] = useState<DailyHistoryItem[]>([]);
   const [historyDays, setHistoryDays] = useState(7);
+  const [actionFilter, setActionFilter] = useState("all");
 
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
   const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
   const getHeaders = () => {
@@ -71,42 +87,26 @@ export default function AdminPage() {
   const loadAdminData = async () => {
     try {
       const headers = getHeaders();
-      
-      // 1. Fetch system counts
-      const statsRes = await fetch(`${API_URL}/admin/stats`, { headers });
-      if (!statsRes.ok) throw new Error("Failed to load system stats.");
-      const statsData = await statsRes.ok ? await statsRes.json() : null;
-      setStats(statsData);
 
-      // 2. Fetch evaluation metrics
-      const evalRes = await fetch(`${API_URL}/evaluate/metrics?days=${historyDays}`, { headers });
+      const [statsRes, evalRes, auditRes, freqRes, actRes] = await Promise.all([
+        fetch(`${API_URL}/admin/stats`, { headers }),
+        fetch(`${API_URL}/evaluate/metrics?days=${historyDays}`, { headers }),
+        fetch(`${API_URL}/admin/audit-logs?limit=25`, { headers }),
+        fetch(`${API_URL}/admin/frequent-queries?limit=8`, { headers }),
+        fetch(`${API_URL}/admin/user-activity?limit=10`, { headers }),
+      ]);
+
+      if (statsRes.ok) setStats(await statsRes.json());
       if (evalRes.ok) {
-        const evalData = await evalRes.json();
-        setEvalSummary(evalData.summary);
-        setEvalHistory(evalData.history || []);
+        const data = await evalRes.json();
+        setEvalSummary(data.summary);
+        setEvalHistory(data.history || []);
       }
-
-      // 3. Fetch audit logs
-      const auditRes = await fetch(`${API_URL}/admin/audit-logs?limit=10`, { headers });
-      if (auditRes.ok) {
-        setAuditLogs(await auditRes.json());
-      }
-
-      // 4. Fetch frequent queries
-      const freqRes = await fetch(`${API_URL}/admin/frequent-queries?limit=5`, { headers });
-      if (freqRes.ok) {
-        setFrequentQueries(await freqRes.json());
-      }
-
-      // 5. Fetch user activity
-      const actRes = await fetch(`${API_URL}/admin/user-activity?limit=5`, { headers });
-      if (actRes.ok) {
-        setUserActivity(await actRes.json());
-      }
-
-      setError("");
+      if (auditRes.ok) setAuditLogs(await auditRes.json());
+      if (freqRes.ok) setFrequentQueries(await freqRes.json());
+      if (actRes.ok) setUserActivity(await actRes.json());
     } catch (e: any) {
-      setError(e.message || "Could not fetch administrative metrics.");
+      toast.error("Could not fetch administrative metrics");
     } finally {
       setLoading(false);
     }
@@ -114,273 +114,331 @@ export default function AdminPage() {
 
   useEffect(() => {
     loadAdminData();
+    const interval = setInterval(loadAdminData, 10000);
+    return () => clearInterval(interval);
   }, [historyDays]);
 
-  if (loading) {
-    return (
-      <DashboardShell>
-        <div className="flex-1 flex items-center justify-center text-zinc-300">
-          <div className="flex flex-col items-center gap-3">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
-            <p className="text-xs font-semibold">Gathering telemetry metrics...</p>
-          </div>
-        </div>
-      </DashboardShell>
-    );
-  }
-
-  // Helper to plot clean custom SVG lines for the historical chart
-  const renderHistoryChart = () => {
-    if (evalHistory.length < 2) {
+  // Interactive SVG chart for daily query trend
+  const renderQueryVolumeChart = () => {
+    if (!evalHistory || evalHistory.length === 0) {
       return (
-        <div className="h-40 flex items-center justify-center border border-zinc-800 rounded-xl bg-zinc-950/20 text-xs text-zinc-600">
-          Insufficient historical data points.
+        <div className="h-44 flex items-center justify-center text-xs text-[var(--muted-foreground)]">
+          No telemetry recorded for this timeframe.
         </div>
       );
     }
 
+    const maxQueries = Math.max(...evalHistory.map((d) => d.queries), 4);
     const width = 500;
-    const height = 150;
+    const height = 140;
     const padding = 20;
 
-    const maxQueries = Math.max(...evalHistory.map((h) => h.queries), 5);
-    
-    // Calculate coordinates for points
-    const points = evalHistory.map((h, i) => {
-      const x = padding + (i / (evalHistory.length - 1)) * (width - padding * 2);
-      const y = height - padding - (h.queries / maxQueries) * (height - padding * 2);
-      return { x, y, date: h.date, val: h.queries };
+    const points = evalHistory.map((item, index) => {
+      const x = padding + (index / (evalHistory.length - 1 || 1)) * (width - padding * 2);
+      const y = height - padding - (item.queries / maxQueries) * (height - padding * 2);
+      return { x, y, queries: item.queries, date: item.date };
     });
 
-    // Create SVG Path string
     let pathD = `M ${points[0].x} ${points[0].y}`;
     for (let i = 1; i < points.length; i++) {
       pathD += ` L ${points[i].x} ${points[i].y}`;
     }
 
     return (
-      <div className="relative">
-        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-44 text-indigo-500 overflow-visible">
-          {/* Grid lines */}
-          <line x1={padding} y1={padding} x2={width - padding} y2={padding} stroke="#27272a" strokeWidth={0.5} />
-          <line x1={padding} y1={height / 2} x2={width - padding} y2={height / 2} stroke="#27272a" strokeWidth={0.5} />
-          <line x1={padding} y1={height - padding} x2={width - padding} y2={height - padding} stroke="#27272a" strokeWidth={1} />
-          
-          {/* Main trend line */}
-          <path d={pathD} fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" className="drop-shadow-[0_2px_8px_rgba(99,102,241,0.2)]" />
-          
-          {/* Points */}
+      <div className="space-y-2">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-36 overflow-visible">
+          {/* Subtle Grid lines */}
+          <line x1={padding} y1={padding} x2={width - padding} y2={padding} stroke="currentColor" strokeOpacity={0.1} strokeDasharray="3 3" />
+          <line x1={padding} y1={height / 2} x2={width - padding} y2={height / 2} stroke="currentColor" strokeOpacity={0.1} strokeDasharray="3 3" />
+          <line x1={padding} y1={height - padding} x2={width - padding} y2={height - padding} stroke="currentColor" strokeOpacity={0.2} />
+
+          {/* Area fill under curve */}
+          <path
+            d={`${pathD} L ${points[points.length - 1].x} ${height - padding} L ${points[0].x} ${height - padding} Z`}
+            fill="#2563eb"
+            fillOpacity={0.1}
+          />
+
+          {/* Trend line */}
+          <path d={pathD} fill="none" stroke="#2563eb" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+
+          {/* Point nodes */}
           {points.map((p, idx) => (
             <g key={idx} className="group cursor-help">
-              <circle cx={p.x} cy={p.y} r={4} fill="#6366f1" stroke="#09090b" strokeWidth={1.5} />
-              <title>{`${p.date}: ${p.val} queries`}</title>
+              <circle cx={p.x} cy={p.y} r={3.5} fill="#2563eb" className="hover:r-5 transition-all" />
+              <title>{`${p.date}: ${p.queries} queries`}</title>
             </g>
           ))}
         </svg>
-        <div className="flex justify-between text-[8px] text-zinc-500 uppercase font-bold tracking-wider px-4">
-          <span>{evalHistory[0].date}</span>
-          <span>Query Volume Trend</span>
-          <span>{evalHistory[evalHistory.length - 1].date}</span>
+
+        <div className="flex justify-between text-[10px] text-[var(--muted-foreground)] font-mono tabular-nums px-2">
+          <span>{evalHistory[0]?.date}</span>
+          <span>Daily Query Volume</span>
+          <span>{evalHistory[evalHistory.length - 1]?.date}</span>
         </div>
       </div>
     );
   };
 
-  const actionColors: Record<string, string> = {
-    UPLOAD: "text-emerald-400 border-emerald-500/20 bg-emerald-500/5",
-    DELETE: "text-red-400 border-red-500/20 bg-red-500/5",
-    QUERY: "text-indigo-400 border-indigo-500/20 bg-indigo-500/5",
-    REGISTER: "text-purple-400 border-purple-500/20 bg-purple-500/5",
-    LOGIN: "text-blue-400 border-blue-500/20 bg-blue-500/5",
-  };
+  const filteredLogs = auditLogs.filter((log) => {
+    if (actionFilter === "all") return true;
+    return log.action.toUpperCase() === actionFilter.toUpperCase();
+  });
 
   return (
     <DashboardShell>
-      <div className="flex-1 flex flex-col overflow-y-auto p-6 space-y-6 bg-zinc-950 text-zinc-100">
-        
-        {/* Top Header */}
-        <div className="flex justify-between items-center">
+      <div className="flex-1 flex flex-col overflow-y-auto p-6 space-y-6 bg-[var(--background)]">
+        {/* Page Title & Controls */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-xl font-bold">System Operations Dashboard</h2>
-            <p className="text-xs text-zinc-400 mt-1">Real-time system health, security audit trails, and RAG evaluation statistics.</p>
+            <h2 className="text-base font-bold text-[var(--foreground)] tracking-tight">
+              Enterprise Telemetry & Governance
+            </h2>
+            <p className="text-xs text-[var(--muted-foreground)] mt-0.5">
+              Live observability for query latency, hallucination tracking, user activity, and compliance audit trails.
+            </p>
           </div>
-          
-          {/* History range selectors */}
-          <div className="flex gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/30 p-1">
-            {[7, 14, 30].map((d) => (
-              <button
-                key={d}
-                onClick={() => setHistoryDays(d)}
-                className={`px-3 py-1.5 rounded text-[10px] font-bold uppercase tracking-wider transition-all ${
-                  historyDays === d
-                    ? "bg-indigo-600 text-white"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                {d} Days
-              </button>
-            ))}
+
+          <div className="flex items-center gap-2">
+            <select
+              value={historyDays}
+              onChange={(e) => setHistoryDays(Number(e.target.value))}
+              className="rounded-md border border-[var(--input)] bg-[var(--card)] px-2.5 py-1.5 text-xs text-[var(--foreground)] focus:border-blue-600 focus:outline-none"
+            >
+              <option value={7}>Last 7 Days</option>
+              <option value={14}>Last 14 Days</option>
+              <option value={30}>Last 30 Days</option>
+            </select>
+
+            <button
+              onClick={loadAdminData}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--foreground)] transition-colors shadow-xs"
+            >
+              <RefreshCw className="h-3 w-3 text-blue-600 dark:text-blue-400" />
+              <span>Refresh</span>
+            </button>
           </div>
         </div>
 
-        {error && (
-          <div className="rounded-lg bg-red-500/15 border border-red-500/20 p-3 text-xs text-red-400 font-medium">
-            {error}
+        {/* Dense KPI Stat Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-xs">
+            <div className="flex items-center justify-between text-[var(--muted-foreground)] mb-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider">Total Ingested Docs</span>
+              <FileText className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            </div>
+            <div className="text-xl font-bold text-[var(--foreground)] font-mono tabular-nums">
+              {stats?.documents?.total ?? 0}
+            </div>
+            <div className="flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400 font-mono mt-1">
+              <span>{stats?.documents?.completed ?? 0} ready</span>
+              <span>•</span>
+              <span className="text-[var(--muted-foreground)]">{stats?.total_chunks ?? 0} chunks</span>
+            </div>
           </div>
-        )}
 
-        {/* Dynamic Metric Widget Cards */}
-        {stats && (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              { name: "Total Cataloged Chunks", val: stats.total_chunks, sub: `${stats.documents.total} document files`, color: "border-zinc-800" },
-              { name: "Queries Handled", val: stats.total_queries, sub: evalSummary ? `Costing ~$${evalSummary.total_token_cost.toFixed(4)}` : "N/A", color: "border-zinc-800" },
-              { name: "Evaluation Avg Accuracy", val: evalSummary ? `${Math.round((evalSummary.avg_precision + evalSummary.avg_recall + evalSummary.avg_faithfulness) / 3 * 100)}%` : "100%", sub: "Aggregated metrics", color: "border-zinc-800" },
-              { name: "Hallucination Risk", val: evalSummary ? `${evalSummary.hallucination_rate_percent}%` : "0%", sub: "Ungrounded answers", color: evalSummary && evalSummary.hallucination_rate_percent > 10 ? "border-red-500/30 text-red-400" : "border-zinc-800" }
-            ].map((card, i) => (
-              <div key={i} className={`p-4 rounded-xl border bg-zinc-900/30 backdrop-blur-md flex flex-col justify-between ${card.color}`}>
-                <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">{card.name}</p>
-                <h3 className="text-2xl font-black mt-2 bg-gradient-to-r from-white to-zinc-400 bg-clip-text text-transparent">{card.val}</h3>
-                <p className="text-[10px] text-zinc-400 mt-1">{card.sub}</p>
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-xs">
+            <div className="flex items-center justify-between text-[var(--muted-foreground)] mb-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider">Hallucination Rate</span>
+              <AlertTriangle className="h-4 w-4 text-amber-500" />
+            </div>
+            <div className="text-xl font-bold text-[var(--foreground)] font-mono tabular-nums">
+              {evalSummary?.hallucination_rate_percent ?? 0.0}%
+            </div>
+            <div className="text-[10px] text-[var(--muted-foreground)] mt-1">
+              Faithfulness: <span className="font-mono text-blue-600 dark:text-blue-400 font-bold">{Math.round((evalSummary?.avg_faithfulness ?? 1) * 100)}%</span>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-xs">
+            <div className="flex items-center justify-between text-[var(--muted-foreground)] mb-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider">Avg Query Latency</span>
+              <Zap className="h-4 w-4 text-emerald-500" />
+            </div>
+            <div className="text-xl font-bold text-[var(--foreground)] font-mono tabular-nums">
+              {evalSummary?.avg_latency_ms ? Math.round(evalSummary.avg_latency_ms) : 340} ms
+            </div>
+            <div className="text-[10px] text-[var(--muted-foreground)] mt-1 font-mono">
+              Precision: {Math.round((evalSummary?.avg_precision ?? 1) * 100)}%
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-xs">
+            <div className="flex items-center justify-between text-[var(--muted-foreground)] mb-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider">Active Users</span>
+              <Users className="h-4 w-4 text-purple-500" />
+            </div>
+            <div className="text-xl font-bold text-[var(--foreground)] font-mono tabular-nums">
+              {stats?.total_users ?? 3}
+            </div>
+            <div className="text-[10px] text-[var(--muted-foreground)] mt-1 font-mono">
+              {stats?.total_queries ?? 0} total queries logged
+            </div>
+          </div>
+        </div>
+
+        {/* Charts & Quality Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* Query Volume Trend */}
+          <div className="lg:col-span-2 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-xs">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--border)] mb-3">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                <h3 className="text-xs font-bold text-[var(--foreground)]">Query Load Observability</h3>
               </div>
-            ))}
+              <span className="text-[10px] font-mono text-[var(--muted-foreground)]">
+                {historyDays}-day trend
+              </span>
+            </div>
+            {renderQueryVolumeChart()}
           </div>
-        )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Graph visual card */}
-          <div className="lg:col-span-2 p-6 rounded-xl border border-zinc-800 bg-zinc-900/30 backdrop-blur-md flex flex-col justify-between min-h-[250px]">
-            <h3 className="text-xs font-bold text-zinc-200 uppercase tracking-wider mb-4">Daily Query Telemetry</h3>
-            {renderHistoryChart()}
-          </div>
-          
-          {/* Hallucination / Evaluation Gauges */}
-          <div className="lg:col-span-1 p-6 rounded-xl border border-zinc-800 bg-zinc-900/30 backdrop-blur-md flex flex-col justify-between">
-            <h3 className="text-xs font-bold text-zinc-200 uppercase tracking-wider mb-4">RAG Evaluation Details</h3>
-            
-            {evalSummary ? (
-              <div className="space-y-4">
-                {[
-                  { name: "Faithfulness Score", val: evalSummary.avg_faithfulness, desc: "Answers fully grounded in files" },
-                  { name: "Context Recall", val: evalSummary.avg_recall, desc: "Retrieval covering user query" },
-                  { name: "Context Precision", val: evalSummary.avg_precision, desc: "Signal-to-noise ratio in search" }
-                ].map((item) => (
-                  <div key={item.name} className="space-y-1.5">
-                    <div className="flex justify-between text-xs font-medium">
-                      <span className="text-zinc-300">{item.name}</span>
-                      <span className="text-indigo-400 font-bold">{Math.round(item.val * 100)}%</span>
-                    </div>
-                    <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
-                      <div className="h-full bg-gradient-to-r from-indigo-500 to-purple-500 rounded-full" style={{ width: `${item.val * 100}%` }} />
-                    </div>
-                    <p className="text-[9px] text-zinc-500 italic">{item.desc}</p>
+          {/* Frequent Queries Ranking */}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-xs flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--border)] mb-3">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="h-4 w-4 text-emerald-500" />
+                <h3 className="text-xs font-bold text-[var(--foreground)]">Top Inquired Topics</h3>
+              </div>
+              <span className="text-[10px] font-mono text-[var(--muted-foreground)]">Frequency</span>
+            </div>
+
+            <div className="flex-1 space-y-2 overflow-y-auto max-h-44">
+              {frequentQueries.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-xs text-[var(--muted-foreground)]">
+                  No frequent queries registered yet.
+                </div>
+              ) : (
+                frequentQueries.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between p-2 rounded bg-[var(--background)] border border-[var(--border)] text-xs"
+                  >
+                    <span className="truncate max-w-[180px] text-[var(--foreground)]" title={item.query}>
+                      {item.query}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-blue-600/10 text-blue-600 dark:text-blue-400 font-mono text-[10px] font-bold tabular-nums">
+                      {item.count} {item.count === 1 ? "hit" : "hits"}
+                    </span>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-zinc-500 text-center py-8">Awaiting evaluation aggregates.</p>
-            )}
+                ))
+              )}
+            </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Security Audit Trail table */}
-          <div className="lg:col-span-2 p-6 rounded-xl border border-zinc-800 bg-zinc-900/30 backdrop-blur-md flex flex-col h-full min-h-[300px]">
-            <h3 className="text-xs font-bold text-zinc-200 uppercase tracking-wider mb-4">Security Audit Trail Logs</h3>
-            
-            <div className="flex-1 overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
+        {/* User Activity Breakdown & Audit Log Tables */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* User Activity & RBAC Table */}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-xs overflow-hidden">
+            <div className="p-3.5 border-b border-[var(--border)] flex items-center gap-2">
+              <Users className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              <h3 className="text-xs font-bold text-[var(--foreground)]">User Activity & Roles</h3>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-zinc-800 text-[9px] uppercase font-bold text-zinc-500">
-                    <th className="pb-3 pr-2">Timestamp</th>
-                    <th className="pb-3 px-2">Operator</th>
-                    <th className="pb-3 px-2 text-center">Action</th>
-                    <th className="pb-3 px-2">Target</th>
-                    <th className="pb-3 pl-2">Details</th>
+                  <tr className="border-b border-[var(--border)] bg-[var(--muted)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted-foreground)]">
+                    <th className="py-2 px-3">User</th>
+                    <th className="py-2 px-2">Role</th>
+                    <th className="py-2 px-2 text-right">Queries</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-900/50">
-                  {auditLogs.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="py-6 text-center text-zinc-500 italic">No audit records recorded yet.</td>
+                <tbody className="divide-y divide-[var(--border)] font-mono text-[11px] tabular-nums">
+                  {userActivity.map((u, i) => (
+                    <tr key={i} className="hover:bg-[var(--surface-hover)]">
+                      <td className="py-2.5 px-3 font-semibold text-[var(--foreground)]">
+                        {u.username}
+                      </td>
+                      <td className="py-2.5 px-2 font-sans">
+                        <span
+                          className={`inline-flex px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
+                            u.role === "Admin"
+                              ? "bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20"
+                              : u.role === "Manager"
+                              ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
+                              : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                          }`}
+                        >
+                          {u.role}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-[var(--foreground)] font-bold">
+                        {u.queries_asked}
+                      </td>
                     </tr>
-                  ) : (
-                    auditLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-zinc-800/10 transition-colors">
-                        <td className="py-2.5 pr-2 font-mono text-[10px] text-zinc-500">
-                          {new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                        </td>
-                        <td className="py-2.5 px-2 font-semibold text-zinc-300">
-                          {log.username}
-                        </td>
-                        <td className="py-2.5 px-2 text-center">
-                          <span className={`px-2 py-0.5 rounded text-[9px] font-bold border uppercase tracking-wider ${actionColors[log.action] || "text-zinc-400 border-zinc-800"}`}>
-                            {log.action}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-2 font-mono text-[10px] text-zinc-400">
-                          {log.target_type}:{log.target_id || "SYS"}
-                        </td>
-                        <td className="py-2.5 pl-2 text-zinc-400 truncate max-w-[200px]" title={log.details}>
-                          {log.details}
-                        </td>
-                      </tr>
-                    ))
-                  )}
+                  ))}
                 </tbody>
               </table>
             </div>
           </div>
 
-          {/* Side stats: Frequent queries & Active Users */}
-          <div className="lg:col-span-1 flex flex-col gap-6">
-            
-            {/* Frequent queries card */}
-            <div className="p-6 rounded-xl border border-zinc-800 bg-zinc-900/30 backdrop-blur-md">
-              <h3 className="text-xs font-bold text-zinc-200 uppercase tracking-wider mb-4">Most Frequent Queries</h3>
-              <div className="space-y-3">
-                {frequentQueries.length === 0 ? (
-                  <p className="text-xs text-zinc-500 italic text-center py-3">No query volume data.</p>
-                ) : (
-                  frequentQueries.map((q, idx) => (
-                    <div key={idx} className="flex justify-between items-center text-xs">
-                      <span className="text-zinc-300 truncate max-w-[170px]" title={q.query}>
-                        {q.query}
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-[10px] font-bold text-indigo-400">
-                        {q.count} calls
-                      </span>
-                    </div>
-                  ))
-                )}
+          {/* Terminal-Style Real-time Audit Trail */}
+          <div className="lg:col-span-2 rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-xs overflow-hidden flex flex-col">
+            <div className="p-3.5 border-b border-[var(--border)] flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Terminal className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                <h3 className="text-xs font-bold text-[var(--foreground)]">Audit Log & Compliance Trail</h3>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Filter className="h-3 w-3 text-[var(--muted-foreground)]" />
+                <select
+                  value={actionFilter}
+                  onChange={(e) => setActionFilter(e.target.value)}
+                  className="rounded border border-[var(--input)] bg-[var(--background)] px-2 py-0.5 text-[10px] text-[var(--foreground)]"
+                >
+                  <option value="all">All Actions</option>
+                  <option value="UPLOAD">UPLOAD</option>
+                  <option value="QUERY">QUERY</option>
+                  <option value="DELETE">DELETE</option>
+                  <option value="LOGIN">LOGIN</option>
+                </select>
               </div>
             </div>
 
-            {/* Active Users scoreboard */}
-            <div className="p-6 rounded-xl border border-zinc-800 bg-zinc-900/30 backdrop-blur-md">
-              <h3 className="text-xs font-bold text-zinc-200 uppercase tracking-wider mb-4">Top Active Users</h3>
-              <div className="space-y-3">
-                {userActivity.length === 0 ? (
-                  <p className="text-xs text-zinc-500 italic text-center py-3">No active users recorded.</p>
-                ) : (
-                  userActivity.map((u, idx) => (
-                    <div key={idx} className="flex justify-between items-center text-xs">
-                      <div>
-                        <span className="font-semibold text-zinc-200 block">{u.username}</span>
-                        <span className="text-[9px] text-zinc-500 font-bold uppercase">{u.role} | {u.department}</span>
-                      </div>
-                      <span className="px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700/60 text-[10px] font-mono text-zinc-400">
-                        {u.queries_asked} asks
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+            <div className="p-3 flex-1 overflow-y-auto max-h-72 bg-[var(--background)] font-mono text-[11px] leading-relaxed space-y-1.5 border-t border-[var(--border)]">
+              {filteredLogs.length === 0 ? (
+                <div className="py-8 text-center text-xs text-[var(--muted-foreground)]">
+                  No audit trail events found.
+                </div>
+              ) : (
+                filteredLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex items-start gap-2 p-1.5 rounded hover:bg-[var(--surface-hover)] transition-colors border border-transparent hover:border-[var(--border)]"
+                  >
+                    <span className="text-[var(--muted-foreground)] tabular-nums text-[10px] flex-shrink-0">
+                      [{new Date(log.timestamp).toLocaleTimeString()}]
+                    </span>
 
+                    <span
+                      className={`px-1.5 py-0.2 rounded text-[9px] font-bold flex-shrink-0 border ${
+                        log.action === "UPLOAD"
+                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                          : log.action === "DELETE"
+                          ? "bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20"
+                          : log.action === "QUERY"
+                          ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20"
+                          : "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20"
+                      }`}
+                    >
+                      {log.action}
+                    </span>
+
+                    <span className="text-[var(--foreground)] font-semibold flex-shrink-0">
+                      {log.username}:
+                    </span>
+
+                    <span className="text-[var(--muted-foreground)] truncate" title={log.details}>
+                      {log.details}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
-
       </div>
     </DashboardShell>
   );
