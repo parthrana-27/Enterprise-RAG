@@ -32,6 +32,59 @@ def normalize_scores(results: List[Dict[str, Any]], score_key: str) -> List[Dict
             
     return results
 
+
+def reciprocal_rank_fusion(
+    vector_results: List[Dict[str, Any]],
+    bm25_results: List[Dict[str, Any]],
+    k: int = 60,
+    vector_weight: float = 0.6,
+    bm25_weight: float = 0.4,
+) -> List[Dict[str, Any]]:
+    """
+    Combines dense vector and sparse BM25 rankings using Reciprocal Rank Fusion (RRF)
+    blended with raw similarity signal so single-result queries are not inflated to 1.0.
+    """
+    chunks_map: Dict[Any, Dict[str, Any]] = {}
+    max_rrf = (vector_weight + bm25_weight) / (k + 1)
+
+    for rank, r in enumerate(vector_results, start=1):
+        cid = r["chunk_id"]
+        rrf = vector_weight / (k + rank)
+        raw_sim = max(0.0, min(1.0, float(r.get("raw_vector_score", 0.0))))
+        chunks_map[cid] = {
+            **r,
+            "rrf_score": rrf,
+            "raw_vector_score": raw_sim,
+            "raw_bm25_score": 0.0,
+        }
+
+    for rank, r in enumerate(bm25_results, start=1):
+        cid = r["chunk_id"]
+        rrf = bm25_weight / (k + rank)
+        raw_bm25 = max(0.0, float(r.get("raw_bm25_score", 0.0)))
+        if cid in chunks_map:
+            chunks_map[cid]["rrf_score"] += rrf
+            chunks_map[cid]["raw_bm25_score"] = raw_bm25
+        else:
+            chunks_map[cid] = {
+                **r,
+                "rrf_score": rrf,
+                "raw_vector_score": 0.0,
+                "raw_bm25_score": raw_bm25,
+            }
+
+    fused = []
+    for data in chunks_map.values():
+        norm_rrf = data["rrf_score"] / max_rrf if max_rrf > 0 else 0.0
+        # Blend normalized RRF with raw vector/bm25 confidence
+        raw_signal = max(data["raw_vector_score"], min(1.0, data["raw_bm25_score"]))
+        final_score = 0.65 * norm_rrf + 0.35 * raw_signal
+        fused.append({**data, "score": round(final_score, 4)})
+
+    fused.sort(key=lambda x: x["score"], reverse=True)
+    return fused
+
+
 @router.post("/search", response_model=List[SearchResultChunk])
 def hybrid_search(
     query_in: QueryRequest,
@@ -53,20 +106,22 @@ def hybrid_search(
     # 2. Compute query embedding
     query_vector = get_single_embedding(query_in.query)
 
-    # 3. Setup SQL query filters for Role-Based Access Control and Version Control
-    # Filter only completed documents
-    # Version control: only latest version of a document by filename
-    # Security level: document security_level must be accessible by user
-    # Department filter: Managers only see their department (or empty department)
+    # 3. Setup parameterized SQL filters for Role-Based Access Control and Version Control
     rbac_conditions = []
+    filter_params: Dict[str, Any] = {}
     
     if user_role == settings.ROLE_EMPLOYEE:
         rbac_conditions.append("doc.security_level = 'Employee'")
     elif user_role == settings.ROLE_MANAGER:
         rbac_conditions.append("doc.security_level IN ('Employee', 'Manager')")
         if current_user.department:
-            rbac_conditions.append(f"(doc.department = '{current_user.department}' OR doc.department IS NULL)")
+            rbac_conditions.append("(doc.department = :user_dept OR doc.department IS NULL)")
+            filter_params["user_dept"] = current_user.department
     # Admins have no RBAC conditions (can view everything)
+
+    if query_in.security_filter:
+        rbac_conditions.append("doc.security_level = :security_filter")
+        filter_params["security_filter"] = query_in.security_filter
 
     rbac_sql_str = " AND ".join(rbac_conditions)
     if rbac_sql_str:
@@ -124,7 +179,7 @@ def hybrid_search(
         # Run Vector Search
         vector_db_res = db.execute(
             vector_query, 
-            {"query_vector": str(query_vector), "limit": query_in.top_k * 3}
+            {**filter_params, "query_vector": str(query_vector), "limit": query_in.top_k * 3}
         ).fetchall()
         
         vector_results = [
@@ -143,7 +198,7 @@ def hybrid_search(
         # Run BM25 Search
         bm25_db_res = db.execute(
             bm25_query, 
-            {"query_text": query_in.query, "limit": query_in.top_k * 3}
+            {**filter_params, "query_text": query_in.query, "limit": query_in.top_k * 3}
         ).fetchall()
         
         bm25_results = [
@@ -161,7 +216,6 @@ def hybrid_search(
 
     except Exception as e:
         # Fallback if pgvector/fulltext extensions are not loaded or fail (mostly for development environment ease)
-        # We perform a basic substring match to prevent complete pipeline failures
         logger.error(f"PostgreSQL advanced query error: {e}. Running fallback search.")
         fallback_query = text(f"""
             SELECT 
@@ -173,10 +227,10 @@ def hybrid_search(
                 chunk.version as version
             FROM document_chunks chunk
             JOIN documents doc ON chunk.document_id = doc.id
-            WHERE doc.status = 'completed' {rbac_sql_str}
+            WHERE {latest_version_sql} {rbac_sql_str}
             LIMIT :limit
         """)
-        fallback_res = db.execute(fallback_query, {"limit": query_in.top_k}).fetchall()
+        fallback_res = db.execute(fallback_query, {**filter_params, "limit": query_in.top_k}).fetchall()
         
         return [
             SearchResultChunk(
@@ -184,66 +238,27 @@ def hybrid_search(
                 document_id=r.document_id,
                 filename=r.filename,
                 content=r.content,
-                score=0.8,
+                score=0.5,
                 version=r.version,
                 security_level=r.security_level
             )
             for r in fallback_res
         ]
 
-    # 4. Normalize Scores
-    vector_results = normalize_scores(vector_results, "raw_vector_score")
-    bm25_results = normalize_scores(bm25_results, "raw_bm25_score")
+    # 4. Fuse rankings with Reciprocal Rank Fusion (RRF)
+    fused_results = reciprocal_rank_fusion(vector_results, bm25_results)
 
-    # Map chunks for fast lookup
-    chunks_map = {}
-    
-    for r in vector_results:
-        chunks_map[r["chunk_id"]] = {
-            "chunk_id": r["chunk_id"],
-            "document_id": r["document_id"],
-            "filename": r["filename"],
-            "content": r["content"],
-            "security_level": r["security_level"],
-            "version": r["version"],
-            "vector_score": r["norm_raw_vector_score"],
-            "bm25_score": 0.0
-        }
-        
-    for r in bm25_results:
-        cid = r["chunk_id"]
-        if cid in chunks_map:
-            chunks_map[cid]["bm25_score"] = r["norm_raw_bm25_score"]
-        else:
-            chunks_map[cid] = {
-                "chunk_id": cid,
-                "document_id": r["document_id"],
-                "filename": r["filename"],
-                "content": r["content"],
-                "security_level": r["security_level"],
-                "version": r["version"],
-                "vector_score": 0.0,
-                "bm25_score": r["norm_raw_bm25_score"]
-            }
-
-    # 5. Apply Hybrid Fusion Equation
-    # Final Score = 0.4 * BM25 + 0.6 * Vector Similarity
-    merged_results = []
-    for cid, data in chunks_map.items():
-        final_score = (0.4 * data["bm25_score"]) + (0.6 * data["vector_score"])
-        
-        merged_results.append(
-            SearchResultChunk(
-                chunk_id=data["chunk_id"],
-                document_id=data["document_id"],
-                filename=data["filename"],
-                content=data["content"],
-                score=round(final_score, 4),
-                version=data["version"],
-                security_level=data["security_level"]
-            )
+    merged_results = [
+        SearchResultChunk(
+            chunk_id=data["chunk_id"],
+            document_id=data["document_id"],
+            filename=data["filename"],
+            content=data["content"],
+            score=data["score"],
+            version=data["version"],
+            security_level=data["security_level"]
         )
+        for data in fused_results[:query_in.top_k]
+    ]
 
-    # Sort by final score descending and take top_k
-    merged_results.sort(key=lambda x: x.score, reverse=True)
-    return merged_results[:query_in.top_k]
+    return merged_results

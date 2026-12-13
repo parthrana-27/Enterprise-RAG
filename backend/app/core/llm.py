@@ -64,7 +64,7 @@ def stream_gemini(prompt: str, system_instruction: str = "") -> Generator[str, N
 
 def stream_openai(prompt: str, system_instruction: str = "") -> Generator[str, None, None]:
     """Streams completions from OpenAI's Chat Completion API."""
-    url = "https://api.openai.com/1/chat/completions"
+    url = "https://api.openai.com/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {settings.OPENAI_API_KEY}",
         "Content-Type": "application/json"
@@ -137,47 +137,90 @@ def stream_ollama(prompt: str, system_instruction: str = "") -> Generator[str, N
         logger.error(f"Ollama streaming exception: {e}")
         yield f"[Streaming Error: {str(e)}]"
 
-def simulate_llm(prompt: str, context_chunks: List[Dict[str, Any]]) -> Generator[str, None, None]:
-    """Simulates a highly realistic, context-grounded RAG response generator for local demo mode."""
+def _extract_query_from_prompt(prompt: str) -> str:
+    """Extracts the user query section from the formatted RAG prompt."""
+    if "Query:" in prompt and "\n\nRetrieved Context:" in prompt:
+        return prompt.split("Query:", 1)[1].split("\n\nRetrieved Context:", 1)[0].strip()
+    return prompt.strip()
+
+
+def simulate_llm(prompt: str, context_chunks: List[Dict[str, Any]], fast_mode: bool = False) -> Generator[str, None, None]:
+    """Simulates a context-grounded RAG response generator for local demo and offline eval mode."""
+    import re
     import time
-    
-    yield "🧠 [Demo Mode: Simulating RAG Reasoning Engine...]\n\n"
-    time.sleep(0.4)
-    
-    if not context_chunks:
-        answer = "I could not find any relevant documents in the enterprise repository. As an assistant configured to respond only using internal knowledge, I cannot answer this query without context. Please upload files containing the relevant information."
+
+    query_text = _extract_query_from_prompt(prompt)
+    query_words = {
+        w for w in re.findall(r"[a-z0-9]+", query_text.lower())
+        if len(w) > 2 and w not in {"what", "the", "are", "for", "and", "with", "how", "does", "can", "you", "about"}
+    }
+
+    if not fast_mode:
+        yield "🧠 [Demo Mode: Simulating RAG Reasoning Engine...]\n\n"
+        time.sleep(0.4)
+
+    greetings = {"hi", "hello", "hey", "good morning", "good afternoon", "how are you"}
+    if query_text.lower().strip(" ?!.") in greetings and not context_chunks:
+        answer = "Hello! I am the Enterprise Knowledge Assistant. Ask me any question about internal policies, engineering standards, or uploaded documents."
+    elif not context_chunks:
+        answer = (
+            "I could not find any relevant documents in the enterprise repository. "
+            "As an assistant configured to respond only using internal knowledge, "
+            "the provided context is insufficient to answer this query."
+        )
     else:
-        # Construct an answer using the provided contexts
-        filenames = list(set([c["filename"] for c in context_chunks]))
-        file_list = ", ".join(filenames)
-        
-        answer = f"Based on the retrieved enterprise documents ({file_list}), here is the synthesis of the information:\n\n"
-        
-        # Summarize/extract snippet facts
-        facts = []
+        # Rank sentences across retrieved chunks by relevance to the query
+        scored_sentences = []
         for c in context_chunks:
-            text = c["content"].strip()
-            # Grab the first sentence or two
-            sentences = [s.strip() for s in text.split(".") if s.strip()]
-            if sentences:
-                facts.append(f"- According to {c['filename']} (v{c['version']}): \"{sentences[0]}.\"")
-        
-        answer += "\n".join(facts[:3])
-        answer += "\n\nIf you need further details, please review the citation links below or refine your query."
-    
-    # Stream token by token
+            text = c.get("content", "").strip()
+            sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if len(s.strip()) > 12]
+            for sent in sentences:
+                sent_words = set(re.findall(r"[a-z0-9]+", sent.lower()))
+                overlap = len(query_words & sent_words) if query_words else 1
+                scored_sentences.append((overlap, float(c.get("score", 0.0)), c["filename"], c.get("version", 1), sent))
+
+        scored_sentences.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        min_sentence_overlap = min(2, len(query_words)) if query_words else 1
+        top_facts = [item for item in scored_sentences if item[0] >= min_sentence_overlap][:3]
+
+        if not top_facts:
+            answer = (
+                "The retrieved context is insufficient to answer your specific question reliably. "
+                "Please rephrase your query or upload documents covering this topic."
+            )
+        else:
+            filenames = list(dict.fromkeys(c["filename"] for c in context_chunks))
+            file_list = ", ".join(filenames)
+            answer = f"Based on the retrieved enterprise documents ({file_list}), here is what was found:\n\n"
+            facts = []
+            seen_sents = set()
+            for _, _, fname, ver, sent in top_facts:
+                if sent in seen_sents:
+                    continue
+                seen_sents.add(sent)
+                clean_sent = sent.rstrip(".")
+                facts.append(f"- According to [{fname}] (v{ver}): {clean_sent}.")
+            answer += "\n".join(facts)
+
     tokens = answer.split(" ")
     for t in tokens:
         yield t + " "
-        time.sleep(0.04)
+        if not fast_mode:
+            time.sleep(0.04)
 
-def llm_generate_stream(prompt: str, system_instruction: str = "", context_chunks: List[Dict[str, Any]] = None) -> Generator[str, None, None]:
+
+def llm_generate_stream(
+    prompt: str,
+    system_instruction: str = "",
+    context_chunks: List[Dict[str, Any]] = None,
+    fast_mode: bool = False,
+) -> Generator[str, None, None]:
     """Central entrypoint for generating streaming answers."""
     if settings.GEMINI_API_KEY:
         yield from stream_gemini(prompt, system_instruction)
     elif settings.OPENAI_API_KEY:
         yield from stream_openai(prompt, system_instruction)
-    elif settings.OLLAMA_BASE_URL:
+    elif settings.OLLAMA_BASE_URL and not fast_mode:
         yield from stream_ollama(prompt, system_instruction)
     else:
-        yield from simulate_llm(prompt, context_chunks or [])
+        yield from simulate_llm(prompt, context_chunks or [], fast_mode=fast_mode)

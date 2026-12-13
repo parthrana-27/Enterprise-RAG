@@ -94,3 +94,26 @@ class AuditLog(Base):
     timestamp = Column(DateTime, default=datetime.datetime.utcnow)
 
     user = relationship("User", back_populates="audit_logs")
+
+
+class EvaluationRun(Base):
+    __tablename__ = "evaluation_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    run_name = Column(String, nullable=False, default="golden-rag-eval")
+    mode = Column(String, nullable=False, default="offline")
+    total_cases = Column(Integer, nullable=False, default=0)
+    passed_cases = Column(Integer, nullable=False, default=0)
+    pass_rate = Column(Float, nullable=False, default=0.0)
+    avg_hit_rate = Column(Float, nullable=False, default=0.0)
+    avg_mrr = Column(Float, nullable=False, default=0.0)
+    avg_precision = Column(Float, nullable=False, default=0.0)
+    avg_recall = Column(Float, nullable=False, default=0.0)
+    avg_faithfulness = Column(Float, nullable=False, default=0.0)
+    avg_answer_relevance = Column(Float, nullable=False, default=0.0)
+    avg_citation_accuracy = Column(Float, nullable=False, default=0.0)
+    rbac_leakage_rate = Column(Float, nullable=False, default=0.0)
+    avg_latency_ms = Column(Float, nullable=False, default=0.0)
+    passed_gate = Column(Integer, nullable=False, default=1)  # 1=True, 0=False
+    report_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)

@@ -5,77 +5,136 @@ import logging
 from typing import Generator, List, Dict, Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db, SessionLocal
 from app.core.llm import llm_generate_stream
 from app.models.models import User, ChatSession, ChatMessage, AuditLog
-from app.schemas.schemas import ChatMessageCreate
+from app.schemas.schemas import ChatMessageCreate, QueryRequest
 from app.services.auth.router import get_current_user
 from app.services.retrieval.router import hybrid_search
-from app.schemas.schemas import QueryRequest
+from app.services.evaluation.metrics import compute_online_rag_metrics, tokenize_content
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 logger = logging.getLogger("chat")
 
+GREETING_PHRASES = {"hi", "hello", "hey", "good morning", "good afternoon", "good evening", "how are you"}
+
+
+class FeedbackCreate(BaseModel):
+    session_id: str
+    message_id: Optional[int] = None
+    rating: str  # "up" or "down"
+    comment: Optional[str] = None
+
+
 # Quick state structure for multi-agent reasoning
 class AgentState:
-    def __init__(self, query: str, user: User, session_id: str):
+    def __init__(
+        self,
+        query: str,
+        user: User,
+        session_id: str,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+    ):
         self.query = query
+        self.rewritten_query = query
         self.user = user
         self.session_id = session_id
-        
+        self.conversation_history = conversation_history or []
+
         self.is_clarification_needed = False
+        self.is_greeting = False
         self.clarification_question = ""
-        self.context_chunks = []
+        self.context_chunks: List[Dict[str, Any]] = []
         self.response_text = ""
-        self.citations = []
-        self.metrics = {}
-        
-        self.logs = []
+        self.citations: List[Dict[str, Any]] = []
+        self.metrics: Dict[str, float] = {}
+        self.message_id: Optional[int] = None
+
+        self.logs: List[str] = []
+
+
+def load_recent_history(db: Session, session_id: str, user_id: int, limit: int = 6) -> List[Dict[str, str]]:
+    """Loads recent messages for multi-turn conversation memory."""
+    session = db.query(ChatSession).filter(ChatSession.id == session_id, ChatSession.user_id == user_id).first()
+    if not session:
+        return []
+    messages = (
+        db.query(ChatMessage)
+        .filter(ChatMessage.session_id == session_id)
+        .order_by(ChatMessage.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    messages.reverse()
+    return [{"role": m.role, "content": m.content} for m in messages]
+
 
 def run_query_agent(state: AgentState):
-    """Query Agent: Checks if query is complete or needs clarification."""
+    """Query Agent: Checks completeness, detects greetings, and contextualizes follow-ups."""
     state.logs.append("QueryAgent: Analyzing question structure and intent...")
-    query = state.query.strip().lower()
-    
-    # Heuristics for clarification trigger (vague questions, short words)
-    vague_keywords = ["policy", "document", "rules", "vacation", "benefits", "salary", "code"]
-    words = query.split()
-    
-    # If the user asks a single extremely vague keyword
-    if len(words) <= 1 and words[0] in vague_keywords:
+    cleaned = state.query.strip()
+    query_lower = cleaned.lower()
+    words = query_lower.split()
+
+    if not words:
+        state.is_clarification_needed = True
+        state.clarification_question = "Please enter a question or topic you would like me to search in the knowledge base."
+        state.logs.append("QueryAgent: Empty query detected. Routing to ClarificationAgent.")
+        return
+
+    if query_lower.strip(" ?!.") in GREETING_PHRASES:
+        state.is_greeting = True
+        state.logs.append("QueryAgent: Conversational greeting detected. Skipping heavy retrieval.")
+        return
+
+    # Heuristics for clarification trigger (vague single-keyword queries)
+    vague_keywords = {"policy", "document", "rules", "vacation", "benefits", "salary", "code"}
+    if len(words) <= 1 and words[0].strip("?!.") in vague_keywords:
         state.is_clarification_needed = True
         state.clarification_question = (
             f"I see you are asking about '{words[0]}'. Could you please specify which policy or department "
             f"document you are referring to? (e.g., HR Employee Handbook, Engineering Code Quality, or Finance Travel Reimbursement)"
         )
         state.logs.append("QueryAgent: Vague query detected. Routing to ClarificationAgent.")
-    else:
-         state.logs.append("QueryAgent: Query clear. Routing to RetrievalAgent.")
+        return
 
-def run_clarification_agent(state: AgentState) -> Generator[str, None, None]:
+    # Contextualize follow-up queries with prior user turn when pronouns/short follow-ups appear
+    followup_cues = {"it", "that", "they", "them", "those", "this", "more", "else"}
+    if state.conversation_history and (len(words) <= 6 or any(w.strip("?.,!") in followup_cues for w in words)):
+        prev_user_turns = [m["content"] for m in state.conversation_history if m.get("role") == "user"]
+        if prev_user_turns:
+            state.rewritten_query = f"{prev_user_turns[-1]} {cleaned}"
+            state.logs.append("QueryAgent: Contextualized follow-up query with session history.")
+            return
+
+    state.logs.append("QueryAgent: Query clear. Routing to RetrievalAgent.")
+
+
+def run_clarification_agent(state: AgentState, fast_mode: bool = False) -> Generator[str, None, None]:
     """Clarification Agent: Outputs the clarification prompt."""
     state.logs.append("ClarificationAgent: Formulating clarification question.")
     yield json.dumps({"type": "agent", "name": "ClarificationAgent", "message": "Query needs clarification."})
     yield "\n\n"
-    
-    # Stream the clarifying prompt
+
     state.response_text = state.clarification_question
     for token in state.clarification_question.split(" "):
         yield json.dumps({"type": "token", "content": token + " "})
         yield "\n\n"
-        time.sleep(0.02)
+        if not fast_mode:
+            time.sleep(0.02)
+
 
 def run_retrieval_agent(state: AgentState, db: Session) -> Generator[str, None, None]:
     """Retrieval Agent: Interacts with the hybrid search database module."""
     state.logs.append("RetrievalAgent: Initiating hybrid search (BM25 + pgvector)...")
     yield json.dumps({"type": "agent", "name": "RetrievalAgent", "message": "Initiating hybrid search (BM25 + pgvector)..."})
     yield "\n\n"
-    
-    # Query Retrieval Router logic directly
-    req = QueryRequest(query=state.query, top_k=4)
+
+    req = QueryRequest(query=state.rewritten_query or state.query, top_k=6)
     chunks = hybrid_search(req, state.user, db)
     state.context_chunks = [
         {
@@ -88,148 +147,167 @@ def run_retrieval_agent(state: AgentState, db: Session) -> Generator[str, None, 
             "security_level": c.security_level
         } for c in chunks
     ]
-    
-    state.logs.append(f"RetrievalAgent: Retrieved {len(state.context_chunks)} chunks.")
+
+    state.logs.append(f"RetrievalAgent: Retrieved {len(state.context_chunks)} candidate chunks.")
+
+
+def rerank_chunks(query: str, chunks: List[Dict[str, Any]], top_k: int = 4, min_score: float = 0.28) -> List[Dict[str, Any]]:
+    """
+    Query-aware reranker combining retrieval score with query term coverage,
+    phrase proximity bonus, and deduplication. Filters out incidental 1-word matches.
+    """
+    if not chunks:
+        return []
+
+    query_tokens = set(tokenize_content(query))
+    query_lower = query.lower().strip()
+    reranked = []
+    seen_contents = set()
+
+    for chunk in chunks:
+        content = chunk.get("content", "")
+        content_norm = " ".join(content.lower().split())
+        if not content_norm or content_norm in seen_contents:
+            continue
+        seen_contents.add(content_norm)
+
+        chunk_tokens = set(tokenize_content(content))
+        matched_tokens = len(query_tokens & chunk_tokens)
+        lexical_cov = (matched_tokens / len(query_tokens)) if query_tokens else 0.0
+        phrase_bonus = 0.15 if (len(query_lower) > 5 and query_lower in content_norm) else 0.0
+        base_score = float(chunk.get("score", 0.0))
+
+        # Require meaningful topic match for multi-word queries so incidental 1-word hits don't cause off-topic answers
+        if len(query_tokens) >= 3 and matched_tokens < 2 and phrase_bonus == 0.0:
+            continue
+
+        # Reranked confidence score in [0, 1]
+        rerank_score = min(1.0, round(0.55 * base_score + 0.40 * lexical_cov + phrase_bonus, 4))
+        if rerank_score >= min_score and (lexical_cov > 0 or base_score >= 0.35):
+            updated = dict(chunk)
+            updated["score"] = rerank_score
+            reranked.append(updated)
+
+    reranked.sort(key=lambda x: x["score"], reverse=True)
+    return reranked[:top_k]
+
 
 def run_reranking_agent(state: AgentState) -> Generator[str, None, None]:
-    """Reranking Agent: Filters and formats the context chunks."""
-    state.logs.append("RerankingAgent: Filtering and compressing context...")
+    """Reranking Agent: Re-scores, deduplicates, and filters retrieved context chunks."""
+    state.logs.append("RerankingAgent: Re-scoring and filtering retrieved contexts...")
     yield json.dumps({"type": "agent", "name": "RerankingAgent", "message": "Compressing and formatting retrieved contexts..."})
     yield "\n\n"
-    
-    # Simple threshold filter: keep only chunks with score > 0.1
-    state.context_chunks = [c for c in state.context_chunks if c["score"] > 0.1]
-    
-    # Sort descending
-    state.context_chunks.sort(key=lambda x: x["score"], reverse=True)
-    
-    # Format Citation List
-    for idx, c in enumerate(state.context_chunks):
+
+    state.context_chunks = rerank_chunks(state.rewritten_query or state.query, state.context_chunks, top_k=4)
+
+    state.citations = []
+    for c in state.context_chunks:
+        snippet = c["content"][:150] + ("..." if len(c["content"]) > 150 else "")
         state.citations.append({
             "document_id": c["document_id"],
             "filename": c["filename"],
             "chunk_index": c["chunk_id"],
-            "text_snippet": c["content"][:150] + "...",
+            "text_snippet": snippet,
             "score": c["score"]
         })
 
-def run_response_agent(state: AgentState) -> Generator[str, None, None]:
-    """Response Agent: Formulates final RAG prompt and streams LLM output."""
+
+def run_response_agent(state: AgentState, fast_mode: bool = False) -> Generator[str, None, None]:
+    """Response Agent: Formulates final RAG prompt with conversation history and streams LLM output."""
     state.logs.append("ResponseAgent: Generating answer...")
     yield json.dumps({"type": "agent", "name": "ResponseAgent", "message": "Generating final response..."})
     yield "\n\n"
-    
-    # Build Prompt Context
+
     context_text = ""
-    for idx, chunk in enumerate(state.context_chunks):
-        context_text += f"\n[Document: {chunk['filename']}, Version: {chunk['version']}, Score: {chunk['score']}]\nContent: {chunk['content']}\n"
-    
+    for chunk in state.context_chunks:
+        context_text += (
+            f"\n[Document: {chunk['filename']}, Version: {chunk['version']}, Score: {chunk['score']}]\n"
+            f"Content: {chunk['content']}\n"
+        )
+
+    history_text = ""
+    if state.conversation_history:
+        recent = state.conversation_history[-4:]
+        history_lines = [f"{m['role'].capitalize()}: {m['content']}" for m in recent]
+        history_text = "Recent Conversation:\n" + "\n".join(history_lines) + "\n\n"
+
     system_instruction = (
         "You are the Enterprise Knowledge Assistant. You MUST only answer questions based on the provided document context. "
         "Do not make up facts. Cite your sources in the text using bracket notation [filename]. "
-        "If the query cannot be answered using the provided context, state that the context is insufficient."
+        "If the query cannot be answered using the provided context, state that the context is insufficient. "
+        "However, you may respond politely to basic conversational greetings (like 'hello', 'how are you') without requiring context."
     )
-    
-    prompt = f"Query: {state.query}\n\nRetrieved Context:\n{context_text}\n\nAnswer:"
-    
-    # Run LLM Generator Stream
+
+    prompt = f"{history_text}Query: {state.query}\n\nRetrieved Context:\n{context_text}\n\nAnswer:"
+
     assistant_text = ""
-    for token in llm_generate_stream(prompt, system_instruction, state.context_chunks):
+    for token in llm_generate_stream(prompt, system_instruction, state.context_chunks, fast_mode=fast_mode):
         assistant_text += token
         yield json.dumps({"type": "token", "content": token})
         yield "\n\n"
-        
-    state.response_text = assistant_text
+
+    state.response_text = assistant_text.strip()
+
 
 def run_citation_formatter_agent(state: AgentState) -> Generator[str, None, None]:
-    """Citation Formatter: Outputs structured citations and evaluation metrics."""
+    """Citation Formatter: Outputs structured citations."""
     state.logs.append("CitationFormatter: Appending source citations.")
     yield json.dumps({"type": "citations", "content": state.citations})
     yield "\n\n"
 
+
 def compute_eval_metrics(state: AgentState):
-    """Calculates evaluation metrics (Context Precision, Recall, Faithfulness) dynamically."""
-    if state.is_clarification_needed or not state.context_chunks:
-        state.metrics = {
-            "precision": 1.0,
-            "recall": 1.0,
-            "faithfulness": 1.0
-        }
-        return
-        
-    # Simulate realistic dynamic scoring based on text grounding matching
-    # 1. Context Precision: Lexical overlap between query terms and top chunks
-    query_words = set(state.query.lower().split())
-    chunk_overlap = 0.0
-    for c in state.context_chunks:
-        c_words = set(c["content"].lower().split())
-        if query_words:
-            chunk_overlap += len(query_words.intersection(c_words)) / len(query_words)
-    context_precision = min(1.0, chunk_overlap / len(state.context_chunks) + 0.5) if state.context_chunks else 0.0
-    
-    # 2. Faithfulness: Semantic containment. How much of the answer is represented in the chunk text?
-    answer_words = set(state.response_text.lower().split())
-    context_words = set()
-    for c in state.context_chunks:
-        context_words.update(c["content"].lower().split())
-    
-    common = answer_words.intersection(context_words)
-    faithfulness = len(common) / len(answer_words) if answer_words else 1.0
-    # Add a slight realistic bump (since structural words cause noise)
-    faithfulness = min(1.0, faithfulness + 0.3)
-    
-    # 3. Context Recall: Ratio of key facts in the retrieved chunks (simulated)
-    context_recall = min(1.0, 0.75 + (0.05 * len(state.context_chunks)))
+    """Calculates grounded evaluation metrics (Precision, Recall, Faithfulness)."""
+    state.metrics = compute_online_rag_metrics(
+        query=state.query,
+        response_text=state.response_text,
+        context_chunks=state.context_chunks,
+        is_clarification=state.is_clarification_needed or state.is_greeting,
+    )
 
-    state.metrics = {
-        "precision": round(context_precision, 2),
-        "recall": round(context_recall, 2),
-        "faithfulness": round(faithfulness, 2)
-    }
 
-def agent_orchestrator(state: AgentState, db: Session) -> Generator[str, None, None]:
+def agent_orchestrator(state: AgentState, db: Session, fast_mode: bool = False, persist_to_db: bool = True) -> Generator[str, None, None]:
     """Orchestrates agent execution and yields SSE items."""
     start_time = time.time()
-    
+
     # 1. Run Query Analysis
     run_query_agent(state)
     yield json.dumps({"type": "status", "logs": state.logs})
     yield "\n\n"
-    
+
     if state.is_clarification_needed:
-        # Route to clarification loop
-        yield from run_clarification_agent(state)
+        yield from run_clarification_agent(state, fast_mode=fast_mode)
+    elif state.is_greeting:
+        yield from run_response_agent(state, fast_mode=fast_mode)
     else:
-        # Route to RAG Retrieval pipeline
+        # 2. Run RAG Retrieval pipeline
         yield from run_retrieval_agent(state, db)
         yield json.dumps({"type": "status", "logs": state.logs})
         yield "\n\n"
-        
-        # Run Reranker
+
+        # 3. Run Reranker
         yield from run_reranking_agent(state)
         yield json.dumps({"type": "status", "logs": state.logs})
         yield "\n\n"
-        
-        # Run Response Generator
-        yield from run_response_agent(state)
+
+        # 4. Run Response Generator
+        yield from run_response_agent(state, fast_mode=fast_mode)
         yield json.dumps({"type": "status", "logs": state.logs})
         yield "\n\n"
-        
-        # Format Citations
+
+        # 5. Format Citations
         yield from run_citation_formatter_agent(state)
-        
+
     latency_ms = int((time.time() - start_time) * 1000)
     compute_eval_metrics(state)
-    
-    # Yield evaluation metrics to the UI
+
     yield json.dumps({"type": "evaluation", "content": state.metrics})
     yield "\n\n"
-    
-    # Save session and messages to Postgres in a safe transactional unit
-    write_chat_to_db(state, latency_ms)
-    
-    # Final done event
-    yield json.dumps({"type": "done", "session_id": state.session_id})
+
+    if persist_to_db:
+        write_chat_to_db(state, latency_ms)
+
+    yield json.dumps({"type": "done", "session_id": state.session_id, "message_id": state.message_id})
     yield "\n\n"
 
 def write_chat_to_db(state: AgentState, latency_ms: int):
@@ -270,6 +348,8 @@ def write_chat_to_db(state: AgentState, latency_ms: int):
             eval_faithfulness=state.metrics.get("faithfulness", 1.0)
         )
         db.add(assistant_msg)
+        db.flush()
+        state.message_id = assistant_msg.id
         
         # Save audit logs
         audit_log = AuditLog(
@@ -298,7 +378,13 @@ def chat_message_endpoint(
     HTTP POST streaming endpoint. Yields Server-Sent Events (SSE).
     """
     active_session_id = session_id or str(uuid.uuid4())
-    state = AgentState(query=msg_in.content, user=current_user, session_id=active_session_id)
+    history = load_recent_history(db, active_session_id, current_user.id) if session_id else []
+    state = AgentState(
+        query=msg_in.content,
+        user=current_user,
+        session_id=active_session_id,
+        conversation_history=history,
+    )
     
     # We yield Stream generator wrapped in StreamingResponse
     return StreamingResponse(
@@ -362,3 +448,28 @@ def get_session_history(
             "created_at": m.created_at
         })
     return history
+
+
+@router.post("/feedback")
+def submit_message_feedback(
+    feedback_in: FeedbackCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Records user thumbs-up/down feedback in audit logs for human-in-the-loop evaluation."""
+    if feedback_in.rating not in {"up", "down"}:
+        raise HTTPException(status_code=400, detail="rating must be 'up' or 'down'")
+
+    audit_log = AuditLog(
+        user_id=current_user.id,
+        action="FEEDBACK",
+        target_type="CHAT",
+        target_id=feedback_in.session_id,
+        details=(
+            f"rating={feedback_in.rating}; message_id={feedback_in.message_id}; "
+            f"comment={feedback_in.comment or ''}"
+        ),
+    )
+    db.add(audit_log)
+    db.commit()
+    return {"status": "recorded", "rating": feedback_in.rating}

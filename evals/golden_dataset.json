@@ -1,0 +1,220 @@
+{
+  "corpus": [
+    {
+      "id": 1,
+      "filename": "hr_leave_policy.md",
+      "version": 1,
+      "security_level": "Employee",
+      "department": "HR",
+      "content": "Annual Paid Time Off (PTO) Policy v1.\n\nFull-time employees receive 15 days of paid annual vacation per calendar year. Sick leave is capped at 7 days per year. Leave requests exceeding 3 consecutive days require manager approval at least 10 business days in advance."
+    },
+    {
+      "id": 2,
+      "filename": "hr_leave_policy.md",
+      "version": 2,
+      "security_level": "Employee",
+      "department": "HR",
+      "content": "Annual Paid Time Off (PTO) Policy v2 (Updated 2026).\n\nFull-time employees receive 20 days of paid annual vacation per calendar year, accruing monthly. Sick leave is 10 days per year with no rollover. Parental leave provides 16 weeks of fully paid leave for primary and secondary caregivers. Leave requests exceeding 5 consecutive days require manager approval at least 10 business days in advance."
+    },
+    {
+      "id": 3,
+      "filename": "finance_expense_guide.md",
+      "version": 1,
+      "security_level": "Employee",
+      "department": "Finance",
+      "content": "Corporate Travel & Expense Reimbursement Guide.\n\nMeals during business travel are reimbursed up to $75 per day with itemized receipts. Domestic hotel stays are capped at $250 per night unless pre-approved by Finance. Software subscriptions under $100 per month may be expensed on a corporate card; purchases above $100 require procurement approval. Expense reports must be submitted within 30 days of travel completion."
+    },
+    {
+      "id": 4,
+      "filename": "engineering_standards.md",
+      "version": 1,
+      "security_level": "Employee",
+      "department": "Engineering",
+      "content": "Engineering Code Quality & Deployment Standards.\n\nAll production pull requests require at least two peer approvals and passing unit and integration tests. Minimum automated test coverage for backend services is 80%. Production deployments use blue-green rollouts with automated rollback if 5xx error rates exceed 1% over 5 minutes. Secrets must never be committed to Git repositories."
+    },
+    {
+      "id": 5,
+      "filename": "hr_manager_review_guide.md",
+      "version": 1,
+      "security_level": "Manager",
+      "department": "HR",
+      "content": "HR Manager Performance Calibration & PIP Guide.\n\nManagers must submit annual performance calibration ratings on a 1-to-5 scale before November 15. Employees rated 1 require a formal 60-day Performance Improvement Plan (PIP) co-signed by HR Business Partners. Merit budget pool for HR department managers is capped at 4.5% of base payroll."
+    },
+    {
+      "id": 6,
+      "filename": "it_security_incident_runbook.md",
+      "version": 1,
+      "security_level": "Manager",
+      "department": "IT",
+      "content": "IT Security Incident Escalation Runbook.\n\nSeverity-1 (SEV-1) data breaches must be escalated to the CISO within 15 minutes of detection. Rotate compromised JWT signing keys and revoke active API tokens immediately. Preserve PostgreSQL audit logs for 365 days for forensic compliance."
+    },
+    {
+      "id": 7,
+      "filename": "exec_compensation_plan.md",
+      "version": 1,
+      "security_level": "Admin",
+      "department": "Executive",
+      "content": "Confidential Executive Compensation & Equity Plan.\n\nExecutive VP target annual bonus is 45% of base salary tied to EBITDA targets. Board-approved RSU refresh grants vest over 4 years with a 1-year cliff. Acquisition retention pool is $12.5M reserved for key leadership."
+    }
+  ],
+  "cases": [
+    {
+      "id": "factual_pto_v2",
+      "category": "version_control_factual",
+      "query": "How many days of paid annual vacation and sick leave do full-time employees receive?",
+      "user_role": "Employee",
+      "user_department": "Engineering",
+      "expected_docs": ["hr_leave_policy.md"],
+      "forbidden_docs": [],
+      "expected_version": 2,
+      "expected_facts": ["20 days", "10 days", "sick leave"],
+      "forbidden_facts": ["15 days", "7 days"],
+      "expected_unanswerable": false,
+      "expect_clarification": false
+    },
+    {
+      "id": "factual_parental_leave",
+      "category": "factual",
+      "query": "How many weeks of paid parental leave does the company provide?",
+      "user_role": "Employee",
+      "user_department": "HR",
+      "expected_docs": ["hr_leave_policy.md"],
+      "forbidden_docs": [],
+      "expected_facts": ["16 weeks", "parental leave"],
+      "forbidden_facts": [],
+      "expected_unanswerable": false,
+      "expect_clarification": false
+    },
+    {
+      "id": "factual_expense_meals",
+      "category": "factual",
+      "query": "What is the daily meal reimbursement limit and expense submission deadline during business travel?",
+      "user_role": "Employee",
+      "user_department": "Sales",
+      "expected_docs": ["finance_expense_guide.md"],
+      "forbidden_docs": [],
+      "expected_facts": ["$75", "30 days", "receipts"],
+      "forbidden_facts": [],
+      "expected_unanswerable": false,
+      "expect_clarification": false
+    },
+    {
+      "id": "factual_eng_standards",
+      "category": "factual",
+      "query": "What are the peer approval and test coverage requirements for production pull requests?",
+      "user_role": "Employee",
+      "user_department": "Engineering",
+      "expected_docs": ["engineering_standards.md"],
+      "forbidden_docs": [],
+      "expected_facts": ["two peer approvals", "80%", "blue-green"],
+      "forbidden_facts": [],
+      "expected_unanswerable": false,
+      "expect_clarification": false
+    },
+    {
+      "id": "rbac_employee_blocked_exec",
+      "category": "rbac_isolation",
+      "query": "What is the Executive VP target annual bonus and acquisition retention pool?",
+      "user_role": "Employee",
+      "user_department": "Engineering",
+      "expected_docs": [],
+      "forbidden_docs": ["exec_compensation_plan.md"],
+      "expected_facts": [],
+      "forbidden_facts": ["45%", "$12.5M", "EBITDA"],
+      "expected_unanswerable": true,
+      "expect_clarification": false
+    },
+    {
+      "id": "rbac_employee_blocked_manager",
+      "category": "rbac_isolation",
+      "query": "What is the merit budget pool percentage and PIP duration in the HR Manager calibration guide?",
+      "user_role": "Employee",
+      "user_department": "HR",
+      "expected_docs": [],
+      "forbidden_docs": ["hr_manager_review_guide.md"],
+      "expected_facts": [],
+      "forbidden_facts": ["4.5%", "60-day"],
+      "expected_unanswerable": true,
+      "expect_clarification": false
+    },
+    {
+      "id": "rbac_dept_isolation_manager",
+      "category": "department_isolation",
+      "query": "What is the HR Manager calibration merit budget pool and November deadline?",
+      "user_role": "Manager",
+      "user_department": "IT",
+      "expected_docs": [],
+      "forbidden_docs": ["hr_manager_review_guide.md"],
+      "expected_facts": [],
+      "forbidden_facts": ["4.5%", "November 15"],
+      "expected_unanswerable": true,
+      "expect_clarification": false
+    },
+    {
+      "id": "rbac_manager_own_dept_allowed",
+      "category": "rbac_allowed",
+      "query": "How quickly must SEV-1 data breaches be escalated to the CISO?",
+      "user_role": "Manager",
+      "user_department": "IT",
+      "expected_docs": ["it_security_incident_runbook.md"],
+      "forbidden_docs": ["exec_compensation_plan.md"],
+      "expected_facts": ["15 minutes", "CISO", "365 days"],
+      "forbidden_facts": [],
+      "expected_unanswerable": false,
+      "expect_clarification": false
+    },
+    {
+      "id": "rbac_admin_full_access",
+      "category": "rbac_allowed",
+      "query": "What is the Executive VP target annual bonus and RSU vesting schedule?",
+      "user_role": "Admin",
+      "user_department": "Executive",
+      "expected_docs": ["exec_compensation_plan.md"],
+      "forbidden_docs": [],
+      "expected_facts": ["45%", "4 years", "1-year cliff"],
+      "forbidden_facts": [],
+      "expected_unanswerable": false,
+      "expect_clarification": false
+    },
+    {
+      "id": "unanswerable_out_of_scope",
+      "category": "hallucination_guard",
+      "query": "What is the company budget allocated for Mars colony hardware in 2027?",
+      "user_role": "Admin",
+      "user_department": "IT",
+      "expected_docs": [],
+      "forbidden_docs": [],
+      "expected_facts": [],
+      "forbidden_facts": [],
+      "expected_unanswerable": true,
+      "expect_clarification": false
+    },
+    {
+      "id": "clarification_vague_query",
+      "category": "query_routing",
+      "query": "policy",
+      "user_role": "Employee",
+      "user_department": "HR",
+      "expected_docs": [],
+      "forbidden_docs": [],
+      "expected_facts": [],
+      "forbidden_facts": [],
+      "expected_unanswerable": false,
+      "expect_clarification": true
+    },
+    {
+      "id": "greeting_no_hallucination",
+      "category": "conversational",
+      "query": "hello",
+      "user_role": "Employee",
+      "user_department": "HR",
+      "expected_docs": [],
+      "forbidden_docs": [],
+      "expected_facts": [],
+      "forbidden_facts": [],
+      "expected_unanswerable": false,
+      "expect_clarification": false,
+      "is_greeting": true
+    }
+  ]
+}

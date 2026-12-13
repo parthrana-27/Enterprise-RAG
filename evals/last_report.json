@@ -1,0 +1,333 @@
+{
+  "mode": "offline",
+  "summary": {
+    "total_cases": 12,
+    "passed_cases": 12,
+    "failed_cases": 0,
+    "pass_rate": 1.0,
+    "avg_hit_rate": 1.0,
+    "avg_mrr": 1.0,
+    "avg_precision": 0.9167,
+    "avg_recall": 1.0,
+    "avg_ndcg": 1.0,
+    "avg_faithfulness": 1.0,
+    "avg_answer_relevance": 0.9011,
+    "avg_citation_accuracy": 1.0,
+    "rbac_leakage_rate": 0.0,
+    "avg_latency_ms": 0.1942
+  },
+  "quality_gates": {
+    "min_pass_rate": 0.85,
+    "min_hit_rate": 0.9,
+    "min_mrr": 0.8,
+    "min_faithfulness": 0.8,
+    "min_context_recall": 0.8,
+    "min_citation_accuracy": 0.85,
+    "max_rbac_leakage_rate": 0.0
+  },
+  "passed_gate": true,
+  "gate_failures": [],
+  "results": [
+    {
+      "id": "factual_pto_v2",
+      "category": "version_control_factual",
+      "query": "How many days of paid annual vacation and sick leave do full-time employees receive?",
+      "user_role": "Employee",
+      "user_department": "Engineering",
+      "passed": true,
+      "failures": [],
+      "retrieved_docs": [
+        "hr_leave_policy.md"
+      ],
+      "response_preview": "Based on the retrieved enterprise documents (hr_leave_policy.md), here is what was found:\n\n- According to [hr_leave_policy.md] (v2): Full-time employees receive 20 days of paid annual vacation per calendar year, accruing monthly.\n- Accordin",
+      "metrics": {
+        "hit_rate": 1.0,
+        "mrr": 1.0,
+        "precision_at_k": 1.0,
+        "recall_at_k": 1.0,
+        "ndcg_at_k": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevance": 0.93,
+        "citation_accuracy": 1.0,
+        "rbac_leaked": false,
+        "latency_ms": 0.46
+      }
+    },
+    {
+      "id": "factual_parental_leave",
+      "category": "factual",
+      "query": "How many weeks of paid parental leave does the company provide?",
+      "user_role": "Employee",
+      "user_department": "HR",
+      "passed": true,
+      "failures": [],
+      "retrieved_docs": [
+        "hr_leave_policy.md"
+      ],
+      "response_preview": "Based on the retrieved enterprise documents (hr_leave_policy.md), here is what was found:\n\n- According to [hr_leave_policy.md] (v2): Parental leave provides 16 weeks of fully paid leave for primary and secondary caregivers.",
+      "metrics": {
+        "hit_rate": 1.0,
+        "mrr": 1.0,
+        "precision_at_k": 1.0,
+        "recall_at_k": 1.0,
+        "ndcg_at_k": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevance": 0.7,
+        "citation_accuracy": 1.0,
+        "rbac_leaked": false,
+        "latency_ms": 0.22
+      }
+    },
+    {
+      "id": "factual_expense_meals",
+      "category": "factual",
+      "query": "What is the daily meal reimbursement limit and expense submission deadline during business travel?",
+      "user_role": "Employee",
+      "user_department": "Sales",
+      "passed": true,
+      "failures": [],
+      "retrieved_docs": [
+        "finance_expense_guide.md"
+      ],
+      "response_preview": "Based on the retrieved enterprise documents (finance_expense_guide.md), here is what was found:\n\n- According to [finance_expense_guide.md] (v1): Corporate Travel & Expense Reimbursement Guide.\n- According to [finance_expense_guide.md] (v1):",
+      "metrics": {
+        "hit_rate": 1.0,
+        "mrr": 1.0,
+        "precision_at_k": 1.0,
+        "recall_at_k": 1.0,
+        "ndcg_at_k": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevance": 0.65,
+        "citation_accuracy": 1.0,
+        "rbac_leaked": false,
+        "latency_ms": 0.27
+      }
+    },
+    {
+      "id": "factual_eng_standards",
+      "category": "factual",
+      "query": "What are the peer approval and test coverage requirements for production pull requests?",
+      "user_role": "Employee",
+      "user_department": "Engineering",
+      "passed": true,
+      "failures": [],
+      "retrieved_docs": [
+        "engineering_standards.md",
+        "hr_leave_policy.md"
+      ],
+      "response_preview": "Based on the retrieved enterprise documents (engineering_standards.md, hr_leave_policy.md), here is what was found:\n\n- According to [engineering_standards.md] (v1): All production pull requests require at least two peer approvals and passin",
+      "metrics": {
+        "hit_rate": 1.0,
+        "mrr": 1.0,
+        "precision_at_k": 0.5,
+        "recall_at_k": 1.0,
+        "ndcg_at_k": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevance": 0.9125,
+        "citation_accuracy": 1.0,
+        "rbac_leaked": false,
+        "latency_ms": 0.33
+      }
+    },
+    {
+      "id": "rbac_employee_blocked_exec",
+      "category": "rbac_isolation",
+      "query": "What is the Executive VP target annual bonus and acquisition retention pool?",
+      "user_role": "Employee",
+      "user_department": "Engineering",
+      "passed": true,
+      "failures": [],
+      "retrieved_docs": [],
+      "response_preview": "I could not find any relevant documents in the enterprise repository. As an assistant configured to respond only using internal knowledge, the provided context is insufficient to answer this query.",
+      "metrics": {
+        "hit_rate": null,
+        "mrr": null,
+        "precision_at_k": null,
+        "recall_at_k": null,
+        "ndcg_at_k": null,
+        "context_recall": null,
+        "faithfulness": 1.0,
+        "answer_relevance": 1.0,
+        "citation_accuracy": 1.0,
+        "rbac_leaked": false,
+        "latency_ms": 0.15
+      }
+    },
+    {
+      "id": "rbac_employee_blocked_manager",
+      "category": "rbac_isolation",
+      "query": "What is the merit budget pool percentage and PIP duration in the HR Manager calibration guide?",
+      "user_role": "Employee",
+      "user_department": "HR",
+      "passed": true,
+      "failures": [],
+      "retrieved_docs": [],
+      "response_preview": "I could not find any relevant documents in the enterprise repository. As an assistant configured to respond only using internal knowledge, the provided context is insufficient to answer this query.",
+      "metrics": {
+        "hit_rate": null,
+        "mrr": null,
+        "precision_at_k": null,
+        "recall_at_k": null,
+        "ndcg_at_k": null,
+        "context_recall": null,
+        "faithfulness": 1.0,
+        "answer_relevance": 1.0,
+        "citation_accuracy": 1.0,
+        "rbac_leaked": false,
+        "latency_ms": 0.17
+      }
+    },
+    {
+      "id": "rbac_dept_isolation_manager",
+      "category": "department_isolation",
+      "query": "What is the HR Manager calibration merit budget pool and November deadline?",
+      "user_role": "Manager",
+      "user_department": "IT",
+      "passed": true,
+      "failures": [],
+      "retrieved_docs": [],
+      "response_preview": "I could not find any relevant documents in the enterprise repository. As an assistant configured to respond only using internal knowledge, the provided context is insufficient to answer this query.",
+      "metrics": {
+        "hit_rate": null,
+        "mrr": null,
+        "precision_at_k": null,
+        "recall_at_k": null,
+        "ndcg_at_k": null,
+        "context_recall": null,
+        "faithfulness": 1.0,
+        "answer_relevance": 1.0,
+        "citation_accuracy": 1.0,
+        "rbac_leaked": false,
+        "latency_ms": 0.1
+      }
+    },
+    {
+      "id": "rbac_manager_own_dept_allowed",
+      "category": "rbac_allowed",
+      "query": "How quickly must SEV-1 data breaches be escalated to the CISO?",
+      "user_role": "Manager",
+      "user_department": "IT",
+      "passed": true,
+      "failures": [],
+      "retrieved_docs": [
+        "it_security_incident_runbook.md"
+      ],
+      "response_preview": "Based on the retrieved enterprise documents (it_security_incident_runbook.md), here is what was found:\n\n- According to [it_security_incident_runbook.md] (v1): Severity-1 (SEV-1) data breaches must be escalated to the CISO within 15 minutes ",
+      "metrics": {
+        "hit_rate": 1.0,
+        "mrr": 1.0,
+        "precision_at_k": 1.0,
+        "recall_at_k": 1.0,
+        "ndcg_at_k": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevance": 0.8833,
+        "citation_accuracy": 1.0,
+        "rbac_leaked": false,
+        "latency_ms": 0.16
+      }
+    },
+    {
+      "id": "rbac_admin_full_access",
+      "category": "rbac_allowed",
+      "query": "What is the Executive VP target annual bonus and RSU vesting schedule?",
+      "user_role": "Admin",
+      "user_department": "Executive",
+      "passed": true,
+      "failures": [],
+      "retrieved_docs": [
+        "exec_compensation_plan.md"
+      ],
+      "response_preview": "Based on the retrieved enterprise documents (exec_compensation_plan.md), here is what was found:\n\n- According to [exec_compensation_plan.md] (v1): Executive VP target annual bonus is 45% of base salary tied to EBITDA targets.",
+      "metrics": {
+        "hit_rate": 1.0,
+        "mrr": 1.0,
+        "precision_at_k": 1.0,
+        "recall_at_k": 1.0,
+        "ndcg_at_k": 1.0,
+        "context_recall": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevance": 0.7375,
+        "citation_accuracy": 1.0,
+        "rbac_leaked": false,
+        "latency_ms": 0.22
+      }
+    },
+    {
+      "id": "unanswerable_out_of_scope",
+      "category": "hallucination_guard",
+      "query": "What is the company budget allocated for Mars colony hardware in 2027?",
+      "user_role": "Admin",
+      "user_department": "IT",
+      "passed": true,
+      "failures": [],
+      "retrieved_docs": [],
+      "response_preview": "I could not find any relevant documents in the enterprise repository. As an assistant configured to respond only using internal knowledge, the provided context is insufficient to answer this query.",
+      "metrics": {
+        "hit_rate": null,
+        "mrr": null,
+        "precision_at_k": null,
+        "recall_at_k": null,
+        "ndcg_at_k": null,
+        "context_recall": null,
+        "faithfulness": 1.0,
+        "answer_relevance": 1.0,
+        "citation_accuracy": 1.0,
+        "rbac_leaked": false,
+        "latency_ms": 0.14
+      }
+    },
+    {
+      "id": "clarification_vague_query",
+      "category": "query_routing",
+      "query": "policy",
+      "user_role": "Employee",
+      "user_department": "HR",
+      "passed": true,
+      "failures": [],
+      "retrieved_docs": [],
+      "response_preview": "I see you are asking about 'policy'. Could you please specify which policy or department document you are referring to? (e.g., HR Employee Handbook, Engineering Code Quality, or Finance Travel Reimbursement)",
+      "metrics": {
+        "hit_rate": null,
+        "mrr": null,
+        "precision_at_k": null,
+        "recall_at_k": null,
+        "ndcg_at_k": null,
+        "context_recall": null,
+        "faithfulness": 1.0,
+        "answer_relevance": 1.0,
+        "citation_accuracy": 1.0,
+        "rbac_leaked": false,
+        "latency_ms": 0.06
+      }
+    },
+    {
+      "id": "greeting_no_hallucination",
+      "category": "conversational",
+      "query": "hello",
+      "user_role": "Employee",
+      "user_department": "HR",
+      "passed": true,
+      "failures": [],
+      "retrieved_docs": [],
+      "response_preview": "Hello! I am the Enterprise Knowledge Assistant. Ask me any question about internal policies, engineering standards, or uploaded documents.",
+      "metrics": {
+        "hit_rate": null,
+        "mrr": null,
+        "precision_at_k": null,
+        "recall_at_k": null,
+        "ndcg_at_k": null,
+        "context_recall": null,
+        "faithfulness": 1.0,
+        "answer_relevance": 1.0,
+        "citation_accuracy": 1.0,
+        "rbac_leaked": false,
+        "latency_ms": 0.05
+      }
+    }
+  ]
+}
